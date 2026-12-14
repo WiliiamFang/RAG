@@ -27,6 +27,7 @@ temp/
 site/
 docs/
 _preview/
+_wiki_out/
 _ocr_out.json
 _ocr_pics.json
 _ocr_pics.py

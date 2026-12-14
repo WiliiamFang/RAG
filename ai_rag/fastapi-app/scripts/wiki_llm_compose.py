@@ -165,7 +165,10 @@ def merge_groups(pages: list[dict]) -> list[list[dict]]:
                 len(item["sections"]) <= SMALL_SECTION_MAX
                 and (item["page"].char_count or 0) < SMALL_CHAR_MAX
             )
-            (group if small else groups).append(item)
+            if small:
+                group.append(item)
+            else:
+                groups.append([item])
         groups.append(group)
     groups.sort(key=lambda g: g[0]["page"].sort_no or g[0]["page"].id)
     return groups

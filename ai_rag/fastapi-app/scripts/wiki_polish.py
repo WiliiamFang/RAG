@@ -193,10 +193,19 @@ async def refresh_space(space_id: int) -> None:
     sections = await WikiSection.filter(space_id=space_id).count()
     page_ids = [p.id for p in await WikiPage.filter(space_id=space_id)]
     covered_ids = await WikiSectionSource.filter(page_id__in=page_ids).values_list("chunk_id", flat=True)
+    # 分母只算真正入库向量的片段：父块按设计不向量化，算进去覆盖率永远上不去
+    rows = await conn.execute_query_dict(
+        "select count(*) as n from knowledge_chunk c"
+        " join wiki_space s on s.kb_id = c.kb_id"
+        " where s.id = %s and c.vector_status = '已完成'",
+        [space_id],
+    )
+    chunk_total = rows[0]["n"] if rows else len(set(covered_ids))
     await WikiSpace.filter(id=space_id).update(
         page_count=pages,
         section_count=sections,
         chunk_covered=len(set(covered_ids)),
+        chunk_total=chunk_total,
     )
 
 

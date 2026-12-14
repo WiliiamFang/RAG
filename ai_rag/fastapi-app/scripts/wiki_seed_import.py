@@ -30,8 +30,8 @@ def load_index(kb_id: int) -> dict:
 
 
 def ensure_space(cur, kb_id: int, page_count: int, chunk_used: int) -> int:
-    # 覆盖率的分母是库里的片段总数，按 kb 现算，避免空间行里的 chunk_total 一直是 0
-    cur.execute("select count(*) from knowledge_chunk where kb_id=%s", (kb_id,))
+    # 分母只算真正入库向量的片段：父块按设计不向量化，算进去覆盖率永远上不去
+    cur.execute("select count(*) from knowledge_chunk where kb_id=%s and vector_status='已完成'", (kb_id,))
     chunk_total = cur.fetchone()[0]
     cur.execute("select id from wiki_space where kb_id=%s order by id limit 1", (kb_id,))
     row = cur.fetchone()

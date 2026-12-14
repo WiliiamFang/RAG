@@ -58,8 +58,13 @@
             <p v-if="detail.page.summary" class="doc-summary">{{ detail.page.summary }}</p>
           </div>
 
-          <!-- 正文由小节拼成，这里复用问答页的 Markdown 渲染组件 -->
-          <MarkdownText :content="detail.page.content_md" class="doc-body" />
+          <!-- 正文按小节渲染：小节标题来自 LLM 归纳，正文是该节的清洗稿 -->
+          <div class="doc-body">
+            <section v-for="section in detail.sections" :key="section.id" :id="`sec-${section.id}`" class="doc-section">
+              <h3 class="doc-section-title">{{ section.heading }}</h3>
+              <MarkdownText :content="section.content_md" />
+            </section>
+          </div>
 
           <!-- 出处：每个小节引用了哪些原始片段，点开能看全文 -->
           <div class="source-block">
@@ -317,6 +322,27 @@ loadSpaces()
 
 .doc-body {
   margin-top: 16px;
+}
+
+/* 小节之间留白 + 左侧竖线，长页面扫读时能分清层级 */
+.doc-section {
+  padding: 4px 0 18px 0;
+  border-bottom: 1px solid #f2f3f5;
+
+  &:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+}
+
+.doc-section-title {
+  margin: 18px 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid #409eff;
+  font-size: 17px;
+  font-weight: 600;
+  color: #1f2329;
+  line-height: 1.4;
 }
 
 .source-block {

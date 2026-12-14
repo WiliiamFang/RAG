@@ -1,0 +1,35 @@
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# ---- Node ----
+node_modules/
+dist/
+.vite/
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ---- Runtime uploads / logs ----
+*.log
+uploads/
+temp/
+
+# ---- Session artifacts (not project source) ----
+# 本次会话产出的分析站、视频、方案文档与 OCR 脚本，暂不入库
+site/
+docs/
+_preview/
+_ocr_out.json
+_ocr_pics.json
+_ocr_pics.py
+_ocr_tree.py
+项目结构.png
+picture/

@@ -30,6 +30,9 @@ def load_index(kb_id: int) -> dict:
 
 
 def ensure_space(cur, kb_id: int, page_count: int, chunk_used: int) -> int:
+    # 覆盖率的分母是库里的片段总数，按 kb 现算，避免空间行里的 chunk_total 一直是 0
+    cur.execute("select count(*) from knowledge_chunk where kb_id=%s", (kb_id,))
+    chunk_total = cur.fetchone()[0]
     cur.execute("select id from wiki_space where kb_id=%s order by id limit 1", (kb_id,))
     row = cur.fetchone()
     if row:
@@ -37,18 +40,18 @@ def ensure_space(cur, kb_id: int, page_count: int, chunk_used: int) -> int:
         cur.execute(
             """update wiki_space
                   set page_count=%s, status='已就绪', build_mode='SKELETON',
-                      chunk_covered=%s, last_build_time=now()
+                      chunk_total=%s, chunk_covered=%s, last_build_time=now()
                 where id=%s""",
-            (page_count, chunk_used, space_id),
+            (page_count, chunk_total, chunk_used, space_id),
         )
         return space_id
     cur.execute("select name from knowledge_base where id=%s", (kb_id,))
     kb = cur.fetchone()
     name = (kb[0] if kb else f"知识库{kb_id}") + " · Wiki"
     cur.execute(
-        """insert into wiki_space (kb_id, name, description, build_mode, status, page_count, chunk_covered, last_build_time)
-           values (%s, %s, %s, 'SKELETON', '已就绪', %s, %s, now())""",
-        (kb_id, name, "由片段向量聚类生成的页面骨架", page_count, chunk_used),
+        """insert into wiki_space (kb_id, name, description, build_mode, status, page_count, chunk_total, chunk_covered, last_build_time)
+           values (%s, %s, %s, 'SKELETON', '已就绪', %s, %s, %s, now())""",
+        (kb_id, name, "由片段向量聚类生成的页面骨架", page_count, chunk_total, chunk_used),
     )
     return cur.lastrowid
 

@@ -33,7 +33,7 @@
       <div class="manager-main-left">
         <!-- default-openeds 列出所有需要默认展开的子菜单 index，新增分组时要同步补上 -->
         <el-menu :default-active="router.currentRoute.value.path"
-                 :default-openeds="['1', '2', '3', '4', '5', '6']"
+                 :default-openeds="['1', '2', '3', '4', '5', '6', '7']"
                  router
         >
           <el-menu-item index="/manager/home">
@@ -87,6 +87,14 @@
             <el-menu-item index="/manager/evalDataset">评测集管理</el-menu-item>
             <el-menu-item index="/manager/evalTask">批量评测</el-menu-item>
             <el-menu-item index="/manager/evalDashboard">策略对比看板</el-menu-item>
+          </el-sub-menu>
+          <!-- Wiki 知识库是独立入口，页面来自知识库片段，和上面的检索链路并列 -->
+          <el-sub-menu v-if="data.user.role === 'ADMIN'" index="7">
+            <template #title>
+              <el-icon><Menu /></el-icon>
+              <span>Wiki 知识库</span>
+            </template>
+            <el-menu-item index="/manager/wiki">Wiki 页面</el-menu-item>
           </el-sub-menu>
           <el-sub-menu v-if="data.user.role === 'ADMIN'" index="2">
             <template #title>

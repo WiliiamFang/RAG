@@ -41,6 +41,14 @@ from models.process import (
     ToolCallLog,
 )
 from models.user import User
+from models.wiki import (
+    WikiBuildTask,
+    WikiPage,
+    WikiPageLink,
+    WikiSection,
+    WikiSectionSource,
+    WikiSpace,
+)
 
 __all__ = [
     "User",
@@ -68,4 +76,10 @@ __all__ = [
     "EvalTask",
     "EvalCaseResult",
     "EvalReport",
+    "WikiSpace",
+    "WikiPage",
+    "WikiSection",
+    "WikiSectionSource",
+    "WikiPageLink",
+    "WikiBuildTask",
 ]

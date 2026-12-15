@@ -98,6 +98,14 @@
             <el-menu-item index="/manager/wikiAsk">Wiki 问答</el-menu-item>
             <el-menu-item index="/manager/wikiRun">Wiki 运行记录</el-menu-item>
           </el-sub-menu>
+          <!-- 计费中心是独立导航：财务口径的支出总览，不挂在某个功能下面 -->
+          <el-sub-menu v-if="data.user.role === 'ADMIN'" index="8">
+            <template #title>
+              <el-icon><Menu /></el-icon>
+              <span>计费中心</span>
+            </template>
+            <el-menu-item index="/manager/billing">成本总览</el-menu-item>
+          </el-sub-menu>
           <el-sub-menu v-if="data.user.role === 'ADMIN'" index="2">
             <template #title>
               <el-icon><Menu /></el-icon>

@@ -55,6 +55,7 @@ const router = createRouter({
         { path: 'wikiAsk', meta: { name: 'Wiki 问答', requiresAdmin: true }, component: () => import('@/views/manager/WikiAskPage.vue'), },
         // Wiki 问答运行记录：照 agentRun 的样子看每次问答的检索/生成链路
         { path: 'wikiRun', meta: { name: 'Wiki 问答运行记录', requiresAdmin: true }, component: () => import('@/views/manager/WikiRun.vue'), },
+        { path: 'billing', meta: { name: '计费中心', requiresAdmin: true }, component: () => import('@/views/manager/Billing.vue'), },
         { path: 'person', meta: { name: '个人资料' }, component: () => import('@/views/manager/Person.vue'), },
         { path: 'password', meta: { name: '修改密码' }, component: () => import('@/views/manager/Password.vue'), },
         // 新路由

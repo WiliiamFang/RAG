@@ -14,6 +14,11 @@ const props = defineProps({
   content: {
     type: String,
     default: ''
+  },
+  // 打开后把 [1] 这种引用标记渲染成可点击的上标，Wiki 问答用
+  cite: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -25,9 +30,14 @@ const html = computed(() => {
   if (!props.content) {
     return ''
   }
+  let text = props.content
+  // 模型按资料编号引用，形如 [1]、[2]；转成上标后由宿主页面接管点击
+  if (props.cite) {
+    text = text.replace(/\[(\d{1,2})\]/g, '<sup class="md-cite" data-no="$1">$1</sup>')
+  }
   // 答案由大模型生成，属于不可控内容，转成 HTML 前先过一遍消毒，
   // 把 script、on 事件这类危险内容去掉，避免 v-html 带来 XSS
-  return DOMPurify.sanitize(marked.parse(props.content))
+  return DOMPurify.sanitize(marked.parse(text))
 })
 </script>
 
@@ -39,6 +49,29 @@ const html = computed(() => {
 }
 
 /* 内容由 v-html 插入，不带 scoped 的 data-v 属性，样式要写在 :deep() 里 */
+.md-body :deep(.md-cite) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: super;
+  cursor: pointer;
+}
+
+.md-body :deep(.md-cite:hover) {
+  background: #4f46e5;
+  color: #fff;
+}
+
 .md-body :deep(p) {
   margin: 0 0 8px;
 }

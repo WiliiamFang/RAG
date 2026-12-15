@@ -353,9 +353,12 @@ const scenarios = {
       const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
       desc.set.call(el, '出差住宿报销标准是多少');
       el.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('.ask-btn').click();
       return true;
     })()`);
+    // v-model 更新后按钮的 disabled 要等一帧才撤掉，同一个 evaluate 里立刻 click 会点在禁用按钮上
+    const ready = await waitFor(cdp, "!document.querySelector('.ask-btn').disabled", 'ask button enabled', 5000);
+    if (!ready) throw new StepError('submit', 'ask button stayed disabled', null);
+    await evaluate(cdp, "document.querySelector('.ask-btn').click()");
 
     // citations 在正文之前到达：先看到引用，再等答案流完
     const cites = await waitFor(cdp, "document.querySelectorAll('.cite-item').length", 'wiki citations');
@@ -385,6 +388,16 @@ const scenarios = {
       el.click();
       return text.replace(/\\s+/g, ' ').slice(0, 30);
     })()`);
+    // 来源卡片先开抽屉预览（小节摘录），再从抽屉跳原文——和真实阅读路径一致
+    const drawer = await waitFor(cdp, "!!document.querySelector('.source-drawer .drawer-body')", 'citation drawer');
+    if (!drawer) throw new StepError('drawer', 'citation drawer did not open', null);
+    const excerpt = await evaluate(cdp, "(document.querySelector('.drawer-body')?.innerText || '').trim().length");
+    if (excerpt < 40) throw new StepError('drawer', 'drawer excerpt too short', excerpt);
+    steps.push(`drawer excerpt chars=${excerpt} (${first})`);
+    const drawerFile = path.join(evidence, 'wiki-ask-drawer.png');
+    await shot(cdp, drawerFile);
+    await evaluate(cdp, "document.querySelector('.source-drawer .drawer-foot .el-button').click()");
+
     const jumped = await waitFor(cdp, "location.pathname === '/manager/wiki' && !!new URLSearchParams(location.search).get('sec')", 'jump to wiki section');
     if (!jumped) throw new StepError('jump', 'citation did not navigate to wiki page', null);
     const secId = await evaluate(cdp, "new URLSearchParams(location.search).get('sec')");
@@ -398,8 +411,8 @@ const scenarios = {
     const spaces = await api(cdp, user.token, '/wiki/space/list');
     const count = Array.isArray(spaces) ? spaces.length : (spaces.list ? spaces.list.length : 0);
     return {
-      screenshots: [file, jumpFile],
-      asserted: [`citations=${cites}`, `answer chars=${length}`, `api spaces=${count}`, `anchored sec-${secId}`],
+      screenshots: [file, drawerFile, jumpFile],
+      asserted: [`citations=${cites}`, `answer chars=${length}`, `drawer chars=${excerpt}`, `api spaces=${count}`, `anchored sec-${secId}`],
     };
   },
 };

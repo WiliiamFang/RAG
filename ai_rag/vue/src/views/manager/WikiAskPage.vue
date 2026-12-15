@@ -1,343 +1,1141 @@
 <template>
-  <div class="wiki-ask">
-    <!-- 提问区：空间可以限定，默认在所有空间里找 -->
-    <div class="card ask-card">
-      <div class="ask-title">
-        Wiki 问答
-        <span class="ask-sub">只用 Wiki 小节回答，答案带可点击的小节引用</span>
+  <div class="wa">
+    <!-- 顶栏：范围 + 规模，先让人知道“答案背后有多少内容” -->
+    <header class="wa-head">
+      <div class="wa-brand">
+        <span class="wa-mark">W</span>
+        <div class="wa-brand-text">
+          <h1>Wiki 问答</h1>
+          <p>只依据 Wiki 小节作答 · 每条结论都能回到原文</p>
+        </div>
       </div>
-
-      <div class="ask-row">
-        <el-select v-model="spaceId" class="space-select" placeholder="全部空间">
-          <el-option label="全部空间" :value="0" />
-          <el-option v-for="s in spaces" :key="s.id" :label="s.name" :value="s.id" />
+      <div class="wa-head-right">
+        <el-select v-model="spaceId" class="space-select" :disabled="streaming" @change="onSpaceChange">
+          <el-option label="全部知识库" :value="0" />
+          <el-option v-for="s in spaces" :key="s.id" :label="s.kb_name || s.name" :value="s.id" />
         </el-select>
+        <span v-if="scopeStats" class="scope-stat">{{ scopeStats.pages }} 页 · {{ scopeStats.sections }} 小节</span>
+        <button class="ghost-btn" :disabled="streaming || !messages.length" @click="resetChat">新对话</button>
+      </div>
+    </header>
+
+    <div class="wa-body">
+      <!-- 左栏：知识空间 -->
+      <aside class="wa-rail">
+        <p class="rail-label">知识空间</p>
+        <button class="rail-item" :class="{ active: spaceId === 0 }" @click="pickSpace(0)">
+          <span class="rail-name">全部知识库</span>
+          <span class="rail-meta">{{ totalPages }} 页</span>
+        </button>
+        <button
+            v-for="s in spaces"
+            :key="s.id"
+            class="rail-item"
+            :class="{ active: spaceId === s.id }"
+            @click="pickSpace(s.id)"
+        >
+          <span class="rail-name">{{ s.kb_name || s.name }}</span>
+          <span class="rail-meta">
+            {{ s.page_count }} 页 · {{ s.section_count }} 节
+            <i class="dot" :class="{ full: (s.coverage || 0) >= 0.999 }" :title="coverageText(s)"></i>
+          </span>
+        </button>
+        <p class="rail-hint">内容是「Wiki 知识库」里已生成的页面。新文档切分、向量化后，到 Wiki 页面重建即可在这里提问。</p>
+      </aside>
+
+      <!-- 主区 -->
+      <main ref="chatRef" class="wa-chat">
+        <div v-if="!messages.length" class="hero">
+          <span class="hero-mark">W</span>
+          <h2>把知识库当成一个懂业务的同事来问</h2>
+          <p class="hero-sub">回答只来自已生成的 Wiki 小节，带编号引用；点引用能直接回到原文核对。</p>
+          <div class="hero-cards">
+            <button v-for="item in suggestions" :key="item" class="hero-card" @click="send(item)">
+              <span class="hero-card-q">{{ item }}</span>
+              <span class="hero-card-a">基于 Wiki 回答 →</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-for="(msg, index) in messages" :key="index" class="msg" :class="msg.role">
+          <template v-if="msg.role === 'user'">
+            <div class="bubble-user">{{ msg.content }}</div>
+          </template>
+          <template v-else>
+            <div class="avatar">W</div>
+            <div class="answer">
+              <div class="answer-head">
+                <span class="answer-name">Wiki 助手</span>
+                <span v-if="msg.citations.length" class="answer-meta">引用 {{ msg.citations.length }} 节</span>
+                <span v-if="msg.chunks" class="answer-meta">命中 {{ msg.chunks }} 片段</span>
+                <span v-if="msg.cost" class="answer-meta">{{ (msg.cost / 1000).toFixed(1) }}s</span>
+                <span v-if="msg.stopped" class="answer-meta">已停止</span>
+              </div>
+
+              <div v-if="msg.streaming && !msg.content" class="thinking">
+                <i></i><i></i><i></i><span>正在检索 Wiki 小节…</span>
+              </div>
+
+              <div class="answer-body" @click="onCiteClick($event, msg)">
+                <MarkdownText :content="msg.content" cite />
+                <span v-if="msg.streaming && msg.content" class="typing"></span>
+              </div>
+
+              <p v-if="msg.error" class="answer-error">{{ msg.error }}</p>
+
+              <!-- 来源卡片：编号与正文 [n] 对齐，点开是抽屉预览 -->
+              <div v-if="msg.citations.length" class="sources">
+                <div class="sources-head">
+                  <span>参考来源</span>
+                  <button class="link-btn" @click="openList(msg.citations)">全部展开</button>
+                </div>
+                <div class="source-grid">
+                  <button
+                      v-for="c in msg.citations"
+                      :key="c.section_id"
+                      class="cite-item"
+                      :title="c.heading"
+                      @click="openDrawer(c)"
+                  >
+                    <span class="cite-no">{{ c.no }}</span>
+                    <span class="cite-main">
+                      <span class="cite-title">{{ c.page_title }}</span>
+                      <span class="cite-sub">{{ c.heading }}</span>
+                      <span class="cite-bar"><i :style="{ width: scoreWidth(c.score) }"></i></span>
+                    </span>
+                    <span class="cite-score">{{ (c.score || 0).toFixed(2) }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="!msg.streaming" class="answer-actions">
+                <button class="link-btn" @click="copy(msg)">复制</button>
+                <button v-if="index === messages.length - 1 && msg.content" class="link-btn" @click="regenerate(index)">
+                  重新生成
+                </button>
+              </div>
+
+              <!-- 追问建议：借 Perplexity 的 follow-up chips -->
+              <div v-if="!msg.streaming && index === messages.length - 1 && msg.followUps.length" class="follow-ups">
+                <button v-for="q in msg.followUps" :key="q" class="follow-chip" @click="send(q)">{{ q }}</button>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div ref="bottomRef"></div>
+      </main>
+    </div>
+
+    <!-- 输入区 -->
+    <footer class="wa-composer">
+      <div class="composer-box">
         <el-input
             v-model="question"
             class="ask-input"
             type="textarea"
-            :rows="2"
+            :autosize="{ minRows: 1, maxRows: 5 }"
             resize="none"
-            placeholder="问一个知识库里应该有答案的问题，例如：设备故障怎么申请售后？"
-            @keydown.enter.exact.prevent="ask"
+            placeholder="问点什么，Enter 发送，Shift + Enter 换行"
+            @keydown.enter.exact.prevent="onEnter"
+            @keydown.esc="stop"
         />
-        <el-button type="primary" :loading="loading" class="ask-btn" @click="ask">提问</el-button>
+        <el-button v-if="!streaming" type="primary" class="ask-btn" :disabled="!question.trim()" @click="onEnter">
+          发送
+        </el-button>
+        <el-button v-else class="ask-btn stop" @click="stop">停止</el-button>
       </div>
+      <p class="composer-hint">回答由模型依据 Wiki 小节生成，重要信息请点引用回到原文核对。</p>
+    </footer>
 
-      <div class="examples">
-        <span class="examples-label">试试：</span>
-        <el-tag
-            v-for="item in examples"
-            :key="item"
-            class="example-tag"
-            effect="plain"
-            @click="useExample(item)"
-        >{{ item }}</el-tag>
-      </div>
-    </div>
-
-    <!-- 空状态：还没问过 -->
-    <div v-if="!asked" class="card empty-card">
-      <div class="empty-title">它和「问答测试」的区别</div>
-      <p>
-        问答测试走的是片段检索：召回的是原始片段，答案按片段编号引用。
-        这里走的是 Wiki 小节：先检索片段定位到「问题落在哪些主题」，再让模型只依据这些小节的成稿回答，
-        所以引用能精确到《页面》· 小节，点一下就能回到 Wiki 原文。
-      </p>
-    </div>
-
-    <!-- 回答区 -->
-    <div v-else class="card answer-card">
-      <div class="answer-meta">
-        <span v-if="citations.length">
-          引用 <b>{{ citations.length }}</b> 个小节 · 命中 <b>{{ chunks }}</b> 条片段
-        </span>
-        <span v-else class="meta-warn">没有命中任何小节</span>
-        <span v-if="costMillis !== null" class="meta-cost">耗时 {{ costMillis }} ms</span>
-      </div>
-
-      <!-- 引用在小节正文之前出现：模型还在生成时，来源已经可以先看 -->
-      <div v-if="citations.length" class="cite-list">
-        <div
-            v-for="item in citations"
-            :key="item.section_id"
-            class="cite-item"
-            @click="goSection(item)"
-        >
-          <span class="cite-no">{{ item.no }}</span>
-          <span class="cite-text">
-            <b>{{ item.page_title }}</b>
-            <span class="cite-heading">· {{ item.heading }}</span>
-          </span>
-          <span class="cite-score">{{ item.score }}</span>
+    <!-- 来源抽屉 -->
+    <el-drawer v-model="drawerOpen" :size="480" :with-header="false" class="source-drawer" destroy-on-close>
+      <div v-if="activeCite" class="drawer">
+        <div class="drawer-head">
+          <span class="cite-no big">{{ activeCite.no }}</span>
+          <div class="drawer-title">
+            <h3>{{ activeCite.page_title }}</h3>
+            <p>{{ activeCite.heading }}</p>
+          </div>
+          <span class="drawer-score">{{ (activeCite.score || 0).toFixed(2) }}</span>
+        </div>
+        <div class="drawer-meta">
+          <span>{{ activeCite.space_name || '知识库' }}</span>
+          <span v-if="activeCite.source_doc_count">来源 {{ activeCite.source_doc_count }} 篇文档</span>
+          <span>{{ activeCite.char_count || 0 }} 字小节</span>
+        </div>
+        <div class="drawer-body">{{ activeCite.excerpt || '（该小节没有可预览的正文）' }}</div>
+        <div class="drawer-foot">
+          <el-button class="ask-btn" type="primary" @click="openInWiki(activeCite)">在 Wiki 中打开原文</el-button>
         </div>
       </div>
-
-      <div class="answer-body">
-        <MarkdownText :content="answer" />
-        <span v-if="loading" class="typing">▍</span>
+      <div v-else-if="drawerList.length" class="drawer-list">
+        <h3 class="drawer-list-title">本次引用的 {{ drawerList.length }} 个小节</h3>
+        <button v-for="c in drawerList" :key="c.section_id" class="drawer-list-item" @click="openDrawer(c)">
+          <span class="cite-no">{{ c.no }}</span>
+          <span class="cite-main">
+            <span class="cite-title">{{ c.page_title }}</span>
+            <span class="cite-sub">{{ c.heading }}</span>
+          </span>
+          <span class="cite-score">{{ (c.score || 0).toFixed(2) }}</span>
+        </button>
       </div>
-
-      <el-alert
-          v-if="error"
-          class="answer-error"
-          type="error"
-          :title="error"
-          :closable="false"
-          show-icon
-      />
-    </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MarkdownText from '@/components/MarkdownText.vue'
-import { streamPost } from '@/utils/sse.js'
-import request from '@/utils/request.js'
+import request from '@/utils/request'
+import { streamPost } from '@/utils/sse'
 
+const route = useRoute()
 const router = useRouter()
 
 const spaces = ref([])
-// 0 表示不限定空间，请求里转成 null，后端就查所有空间的片段
 const spaceId = ref(0)
 const question = ref('')
-const asked = ref(false)
-const loading = ref(false)
-const answer = ref('')
-const citations = ref([])
-const chunks = ref(0)
-const costMillis = ref(null)
-const error = ref('')
+const messages = ref([])
+const streaming = ref(false)
+const chatRef = ref(null)
+const bottomRef = ref(null)
+const controller = ref(null)
+const spacePages = ref([])
+const drawerOpen = ref(false)
+const activeCite = ref(null)
+const drawerList = ref([])
 
-const examples = [
-  '设备出现故障怎么申请售后维修？',
-  '出差住宿和交通的报销标准是多少？',
-  'GTE-3000 怎么升级固件？'
-]
+const scopeStats = computed(() => {
+  if (!spaces.value.length) {
+    return null
+  }
+  if (!spaceId.value) {
+    return {
+      pages: spaces.value.reduce((sum, s) => sum + (s.page_count || 0), 0),
+      sections: spaces.value.reduce((sum, s) => sum + (s.section_count || 0), 0)
+    }
+  }
+  const space = spaces.value.find((s) => s.id === spaceId.value)
+  return space ? { pages: space.page_count || 0, sections: space.section_count || 0 } : null
+})
 
-const loadSpaces = () => {
-  request.get('/wiki/space/list').then(res => {
-    spaces.value = res.data || []
-  })
+const totalPages = computed(() => spaces.value.reduce((sum, s) => sum + (s.page_count || 0), 0))
+
+const suggestions = computed(() => {
+  const list = spacePages.value.slice(0, 2).map((p) => `《${p.title}》主要讲了什么？`)
+  if (list.length < 2) {
+    list.push('设备出现故障怎么申请售后维修？')
+  }
+  list.push('新员工入职需要准备哪些材料？')
+  return list.slice(0, 3)
+})
+
+function scoreWidth(score) {
+  return `${Math.max(4, Math.round((score || 0) * 100))}%`
 }
 
-const useExample = (text) => {
-  question.value = text
-  ask()
+function coverageText(space) {
+  return `覆盖 ${Math.round((space.coverage || 0) * 100)}%`
 }
 
-const ask = () => {
-  const q = question.value.trim()
-  if (!q) {
-    ElMessage.warning('请输入问题')
+async function loadSpaces() {
+  const res = await request.get('/wiki/space/list')
+  spaces.value = res.data || []
+  const wanted = Number(route.query.space || 0)
+  if (wanted && spaces.value.some((s) => s.id === wanted)) {
+    spaceId.value = wanted
+  }
+}
+
+async function loadPages() {
+  if (!spaceId.value) {
+    spacePages.value = []
     return
   }
-  if (loading.value) return
+  const res = await request.get('/wiki/page/list', { params: { space_id: spaceId.value } })
+  spacePages.value = (res.data || []).slice(0, 3)
+}
 
-  asked.value = true
-  loading.value = true
-  answer.value = ''
-  citations.value = []
-  chunks.value = 0
-  costMillis.value = null
-  error.value = ''
+function pickSpace(id) {
+  if (streaming.value) {
+    ElMessage.info('先等当前回答结束再切换知识范围')
+    return
+  }
+  spaceId.value = id
+  onSpaceChange()
+}
 
-  streamPost(
-      '/wiki/ask',
-      { question: q, space_id: spaceId.value || null },
-      (event, data) => {
-        if (event === 'citations') {
-          citations.value = data.sections || []
-          chunks.value = data.chunks || 0
-        } else if (event === 'delta') {
-          answer.value += data.text || ''
-        } else if (event === 'done') {
-          costMillis.value = data.cost_millis ?? null
-          chunks.value = data.chunks ?? chunks.value
-          loading.value = false
-        } else if (event === 'error') {
-          error.value = data.message || '回答失败'
-          loading.value = false
-        }
-      }
-  ).catch(exc => {
-    error.value = '请求失败：' + (exc?.message || exc)
-    loading.value = false
+function onSpaceChange() {
+  loadPages()
+  if (messages.value.length) {
+    resetChat()
+  }
+}
+
+function resetChat() {
+  messages.value = []
+  question.value = ''
+}
+
+function onEnter() {
+  const text = question.value.trim()
+  if (!text || streaming.value) {
+    return
+  }
+  send(text)
+}
+
+function historyOf() {
+  return messages.value
+      .filter((m) => m.content && !m.error)
+      .slice(-6)
+      .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }))
+}
+
+function followUpsOf(citations) {
+  const titles = [...new Set(citations.map((c) => c.page_title).filter(Boolean))]
+  const list = titles.slice(0, 2).map((t) => `《${t}》还有哪些补充规定？`)
+  list.push('这个流程有没有例外情况？')
+  return list.slice(0, 3)
+}
+
+async function send(text) {
+  if (streaming.value) {
+    return
+  }
+  const prior = historyOf()
+  messages.value.push({ role: 'user', content: text })
+  const msg = {
+    role: 'assistant',
+    content: '',
+    citations: [],
+    chunks: 0,
+    cost: 0,
+    streaming: true,
+    stopped: false,
+    error: '',
+    followUps: []
+  }
+  messages.value.push(msg)
+  question.value = ''
+  streaming.value = true
+  controller.value = new AbortController()
+  scrollToBottom()
+
+  try {
+    await streamPost(
+        '/wiki/ask',
+        { question: text, space_id: spaceId.value || null, history: prior },
+        (event, data) => {
+          if (event === 'citations') {
+            msg.citations = data.sections || []
+            msg.chunks = data.chunks || 0
+          } else if (event === 'delta') {
+            msg.content += data.text || ''
+            scrollToBottom()
+          } else if (event === 'done') {
+            msg.streaming = false
+            msg.cost = data.cost_millis || 0
+            msg.chunks = data.chunks ?? msg.chunks
+            msg.followUps = followUpsOf(msg.citations)
+          } else if (event === 'error') {
+            msg.error = data.message || '回答失败'
+            msg.streaming = false
+          }
+        },
+        controller.value.signal
+    )
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      msg.stopped = true
+    } else {
+      msg.error = '连接中断，请重试'
+    }
+  } finally {
+    msg.streaming = false
+    streaming.value = false
+  }
+}
+
+function stop() {
+  controller.value?.abort()
+}
+
+function regenerate(index) {
+  if (streaming.value) {
+    return
+  }
+  const userMsg = messages.value[index - 1]
+  if (!userMsg || userMsg.role !== 'user') {
+    return
+  }
+  messages.value.splice(index - 1)
+  send(userMsg.content)
+}
+
+function openDrawer(cite) {
+  activeCite.value = cite
+  drawerList.value = []
+  drawerOpen.value = true
+}
+
+function openList(list) {
+  activeCite.value = null
+  drawerList.value = list
+  drawerOpen.value = true
+}
+
+function openInWiki(cite) {
+  drawerOpen.value = false
+  router.push({ path: '/manager/wiki', query: { page: cite.page_id, sec: cite.section_id } })
+}
+
+function onCiteClick(event, msg) {
+  const sup = event.target.closest('sup[data-no]')
+  if (!sup) {
+    return
+  }
+  const no = Number(sup.dataset.no)
+  const cite = msg.citations.find((item) => item.no === no)
+  if (cite) {
+    openDrawer(cite)
+  }
+}
+
+async function copy(msg) {
+  try {
+    await navigator.clipboard.writeText(msg.content)
+    ElMessage.success('已复制')
+  } catch (err) {
+    ElMessage.warning('复制失败，请手动选择文本')
+  }
+}
+
+function scrollToBottom() {
+  nextTick(() => {
+    const box = chatRef.value
+    if (!box) {
+      return
+    }
+    if (box.scrollHeight - box.scrollTop - box.clientHeight > 200) {
+      return
+    }
+    box.scrollTop = box.scrollHeight
   })
 }
 
-// 跳到 Wiki 页面并定位到该小节；WikiPage 里读 query 里的 page / sec
-const goSection = (item) => {
-  router.push({ path: '/manager/wiki', query: { page: item.page_id, sec: item.section_id } })
-}
-
-loadSpaces()
+onMounted(async () => {
+  await loadSpaces()
+  await loadPages()
+})
 </script>
 
 <style scoped>
-.wiki-ask {
+.wa {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  height: calc(100vh - 96px);
+  min-height: 560px;
+  background: #f6f7fb;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #eceef5;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.ask-card {
-  padding: 18px 20px 14px;
+.wa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  background: #fff;
+  border-bottom: 1px solid #eef0f6;
 }
 
-.ask-title {
-  font-size: 17px;
+.wa-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wa-mark,
+.hero-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #6366f1, #4338ca);
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.wa-brand-text h1 {
+  margin: 0;
+  font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
-  margin-bottom: 14px;
+  color: #111827;
 }
 
-.ask-sub {
-  margin-left: 10px;
+.wa-brand-text p {
+  margin: 2px 0 0;
   font-size: 12px;
-  font-weight: 400;
-  color: #98a2b3;
+  color: #8a94a6;
 }
 
-.ask-row {
+.wa-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.space-select {
+  width: 220px;
+}
+
+.scope-stat {
+  font-size: 12px;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.ghost-btn {
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  color: #4b5563;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ghost-btn:disabled {
+  color: #c0c6d4;
+  cursor: not-allowed;
+}
+
+.wa-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.wa-rail {
+  width: 220px;
+  flex: none;
+  border-right: 1px solid #eef0f6;
+  background: #fff;
+  padding: 14px 10px;
+  overflow-y: auto;
+}
+
+.rail-label {
+  margin: 0 6px 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #9aa3b2;
+  text-transform: uppercase;
+}
+
+.rail-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-item:hover {
+  background: #f5f6fa;
+}
+
+.rail-item.active {
+  background: #eef2ff;
+}
+
+.rail-name {
+  font-size: 13px;
+  color: #1f2937;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-item.active .rail-name {
+  color: #4338ca;
+}
+
+.rail-meta {
+  font-size: 11px;
+  color: #98a2b3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.dot.full {
+  background: #10b981;
+}
+
+.rail-hint {
+  margin: 14px 6px 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #b0b8c6;
+}
+
+.wa-chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 28px 8px;
+  scroll-behavior: smooth;
+}
+
+.hero {
+  max-width: 680px;
+  margin: 6vh auto 0;
+  text-align: center;
+}
+
+.hero-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 20px;
+}
+
+.hero h2 {
+  margin: 16px 0 8px;
+  font-size: 20px;
+  color: #111827;
+}
+
+.hero-sub {
+  margin: 0 auto;
+  max-width: 520px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #7b8494;
+}
+
+.hero-cards {
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+
+.hero-card {
+  border: 1px solid #e8ebf3;
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.15s;
+}
+
+.hero-card:hover {
+  border-color: #c7d2fe;
+  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.08);
+}
+
+.hero-card-q {
+  font-size: 13px;
+  color: #1f2937;
+  line-height: 1.5;
+}
+
+.hero-card-a {
+  font-size: 11px;
+  color: #6366f1;
+}
+
+.msg {
+  max-width: 860px;
+  margin: 0 auto 22px;
+}
+
+.msg.user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bubble-user {
+  max-width: 70%;
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  color: #fff;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg.assistant {
   display: flex;
   gap: 10px;
   align-items: flex-start;
 }
 
-.space-select {
-  width: 190px;
-  flex-shrink: 0;
-}
-
-.ask-input {
-  flex: 1;
-}
-
-.ask-btn {
-  height: 54px;
-  width: 84px;
-}
-
-.examples {
-  margin-top: 10px;
+.avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-weight: 700;
+  font-size: 13px;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  justify-content: center;
+  margin-top: 2px;
 }
 
-.examples-label {
-  font-size: 12px;
-  color: #98a2b3;
+.answer {
+  flex: 1;
+  min-width: 0;
 }
 
-.example-tag {
-  cursor: pointer;
-}
-
-.empty-card {
-  padding: 18px 20px;
-  color: #4b5563;
-  font-size: 13px;
-  line-height: 1.9;
-}
-
-.empty-title {
-  font-weight: 600;
-  color: #1f2937;
+.answer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 6px;
 }
 
-.answer-card {
-  padding: 16px 20px 20px;
+.answer-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
 }
 
 .answer-meta {
-  display: flex;
-  gap: 18px;
-  font-size: 12px;
-  color: #7b8794;
-  margin-bottom: 10px;
+  font-size: 11px;
+  color: #9aa3b2;
 }
 
-.meta-warn {
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid #eceef5;
+  border-radius: 4px 14px 14px 14px;
+  font-size: 12px;
+  color: #8a94a6;
+}
+
+.thinking i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #a5b4fc;
+  animation: bounce 1.2s infinite ease-in-out;
+}
+
+.thinking i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.thinking i:nth-child(3) {
+  animation-delay: 0.3s;
+  margin-right: 6px;
+}
+
+@keyframes bounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-4px);
+  }
+}
+
+.answer-body {
+  background: #fff;
+  border: 1px solid #eceef5;
+  border-radius: 4px 14px 14px 14px;
+  padding: 14px 16px;
+  font-size: 14px;
+  color: #1f2937;
+}
+
+.answer-body :deep(.md-body) {
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.typing {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: #6366f1;
+  border-radius: 2px;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.answer-error {
+  margin: 8px 0 0;
+  font-size: 12px;
   color: #d97706;
 }
 
-.meta-cost {
-  margin-left: auto;
+.sources {
+  margin-top: 10px;
+  background: #fbfcfe;
+  border: 1px solid #eef1f7;
+  border-radius: 12px;
+  padding: 10px 12px;
 }
 
-.cite-list {
+.sources-head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 14px;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #8a94a6;
+  margin-bottom: 8px;
+}
+
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
 }
 
 .cite-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 7px 10px;
-  background: #f8fafc;
-  border: 1px solid #eef2f7;
-  border-radius: 6px;
+  border: 1px solid #e9edf5;
+  background: #fff;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
   cursor: pointer;
-  font-size: 13px;
+  transition: border-color 0.15s;
 }
 
 .cite-item:hover {
   border-color: #c7d2fe;
-  background: #f4f6ff;
 }
 
 .cite-no {
+  flex: none;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: 5px;
   background: #eef2ff;
   color: #4f46e5;
   font-size: 11px;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
 }
 
-.cite-text {
+.cite-no.big {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.cite-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cite-title {
+  font-size: 12px;
   color: #374151;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cite-heading {
-  color: #6b7280;
+.cite-sub {
+  font-size: 11px;
+  color: #98a2b3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cite-bar {
+  height: 3px;
+  background: #eef1f7;
+  border-radius: 2px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+
+.cite-bar i {
+  display: block;
+  height: 100%;
+  background: #a5b4fc;
 }
 
 .cite-score {
+  flex: none;
   font-size: 11px;
-  color: #98a2b3;
+  color: #9aa3b2;
+  margin-top: 1px;
 }
 
-.answer-body {
-  font-size: 14px;
-  line-height: 1.9;
-  color: #1f2937;
-  min-height: 24px;
+.answer-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+  padding-left: 2px;
 }
 
-.typing {
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: #8a94a6;
+  cursor: pointer;
+}
+
+.link-btn:hover {
   color: #4f46e5;
 }
 
-.answer-error {
-  margin-top: 12px;
+.follow-ups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.follow-chip {
+  border: 1px solid #e3e7f5;
+  background: #fff;
+  color: #4f46e5;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.follow-chip:hover {
+  background: #eef2ff;
+}
+
+.wa-composer {
+  padding: 12px 28px 16px;
+  background: linear-gradient(180deg, rgba(246, 247, 251, 0), #f6f7fb 30%);
+}
+
+.composer-box {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #e3e7f0;
+  border-radius: 14px;
+  padding: 8px 8px 8px 14px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+}
+
+.composer-box:focus-within {
+  border-color: #c7d2fe;
+  box-shadow: 0 6px 20px rgba(79, 70, 229, 0.1);
+}
+
+.ask-input {
+  flex: 1;
+}
+
+.ask-input :deep(.el-textarea__inner) {
+  border: 0;
+  box-shadow: none;
+  padding: 6px 0;
+  font-size: 14px;
+  background: transparent;
+}
+
+.ask-btn {
+  flex: none;
+  border-radius: 9px;
+  padding: 9px 18px;
+}
+
+.ask-btn.stop {
+  color: #b45309;
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.composer-hint {
+  max-width: 860px;
+  margin: 8px auto 0;
+  font-size: 11px;
+  color: #b0b8c6;
+  text-align: center;
+}
+
+.drawer {
+  padding: 4px 22px 22px;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.drawer-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.drawer-title h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #111827;
+}
+
+.drawer-title p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #8a94a6;
+}
+
+.drawer-score {
+  font-size: 12px;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.drawer-meta {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #eef0f6;
+  font-size: 11px;
+  color: #9aa3b2;
+}
+
+.drawer-body {
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #374151;
+  white-space: pre-wrap;
+}
+
+.drawer-foot {
+  margin-top: 20px;
+}
+
+.drawer-list {
+  padding: 8px 22px;
+}
+
+.drawer-list-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #111827;
+}
+
+.drawer-list-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid #f0f2f8;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 窄屏：左栏收起、回答占满，来源卡片单列 */
+@media (max-width: 1100px) {
+  .wa-rail {
+    display: none;
+  }
+
+  .wa-chat,
+  .wa-composer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
+@media (max-width: 720px) {
+  .wa-head {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .space-select {
+    width: 150px;
+  }
+
+  .scope-stat {
+    display: none;
+  }
+
+  .hero {
+    margin-top: 3vh;
+  }
+
+  .bubble-user {
+    max-width: 88%;
+  }
+
+  .source-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

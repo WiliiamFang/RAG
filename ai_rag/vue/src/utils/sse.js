@@ -23,7 +23,7 @@ const baseUrl = import.meta.env.VITE_BASE_URL
  * @param {object} body     请求体
  * @param {function} onEvent 每收到一个完整事件回调一次，参数是 (事件名, 解析后的数据)
  */
-export async function streamPost(path, body, onEvent) {
+export async function streamPost(path, body, onEvent, signal) {
   // token 从登录时存下的缓存里取，和 request.js 的请求拦截器同一个来源
   const user = JSON.parse(localStorage.getItem('xm-user') || '{}')
   const response = await fetch(baseUrl + path, {
@@ -32,7 +32,9 @@ export async function streamPost(path, body, onEvent) {
       'Content-Type': 'application/json;charset=utf-8',
       token: user.token || ''
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    // 传了 AbortSignal 就允许调用方中途停止，比如问答页的“停止生成”
+    signal
   })
   if (!response.ok) {
     ElMessage.error('请求失败，请查看后端控制台报错')

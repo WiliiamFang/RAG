@@ -16,10 +16,17 @@ from service import wiki_qa_service, wiki_service
 router = APIRouter(prefix="/wiki")
 
 
+class HistoryItem(BaseModel):
+    role: str = "user"
+    content: str = ""
+
+
 class AskPayload(BaseModel):
     question: str = ""
     # 不传表示在所有空间里问；传了就只在这个知识库空间里找
     space_id: int | None = None
+    # 多轮追问时带上前几轮，模型才知道“它”指的是什么
+    history: list[HistoryItem] = []
 
 
 @router.get("/space/list")
@@ -53,4 +60,7 @@ async def section_sources(section_id: int, _: User = Depends(get_current_user)):
 @router.post("/ask")
 async def ask(payload: AskPayload, _: User = Depends(get_current_user)):
     """Wiki 问答：sse 流式返回 citations → delta → done。"""
-    return EventSourceResponse(wiki_qa_service.answer_stream(payload.question, payload.space_id))
+    history = [item.model_dump() for item in payload.history]
+    return EventSourceResponse(
+        wiki_qa_service.answer_stream(payload.question, payload.space_id, history)
+    )

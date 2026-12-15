@@ -5,6 +5,7 @@
 """
 
 from service.wiki_qa_service import (
+    MAX_CONTEXT_CHARS,
     MAX_SECTIONS,
     SECTION_CHAR_LIMIT,
     build_wiki_context,
@@ -28,7 +29,7 @@ def test_trim_keeps_short_content():
 
 def test_trim_cuts_at_sentence_end():
     # 超过上限的正文要在句号处截断，不能切出半句话
-    paragraph = "这是一句完整的话，用来验证截断点。" * 80
+    paragraph = "这是一句完整的话，用来验证截断点。" * 200
     assert len(paragraph) > SECTION_CHAR_LIMIT
     trimmed = trim_section(paragraph)
     assert len(trimmed) <= SECTION_CHAR_LIMIT
@@ -59,4 +60,4 @@ def test_context_stops_before_budget_overrun():
     context = build_wiki_context(sections)
     included = [index for index in range(1, MAX_SECTIONS + 1) if f"【{index}】" in context]
     assert included == list(range(1, len(included) + 1))
-    assert len(context) <= 6000 + 200
+    assert len(context) <= MAX_CONTEXT_CHARS + 200

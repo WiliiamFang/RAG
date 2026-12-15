@@ -103,6 +103,7 @@ Kills only PIDs recorded in `.verify/state.json` (process tree, because uvicorn 
 - **Auth is a custom header.** `request.js` sends `token: user.token`; login stores the whole response under localStorage key `xm-user`, not `token`.
 - **uvicorn reload** means the process listening on 9090 is a child of the one you started. `taskkill /T` is required; killing the parent alone leaves the port held.
 - **uvicorn reload can hang on Windows.** StatReload occasionally logs `Reloading...` and never comes back, so the old code keeps answering. After editing any `.py`, run `app.ps1 stop` then `app.ps1 start` before you trust a drive result.
+- **Use `localhost`, not `127.0.0.1`, for the frontend.** On this machine Vite binds `::1` only, so `http://127.0.0.1:5173` refuses the connection while `http://localhost:5173` answers 200. The scenarios in `verify.mjs` already use `localhost`; any manual probe that fails on 127.0.0.1 is not an app bug.
 - **Chinese text + PowerShell 5.1**: console rendering can look garbled; assert on JSON fields, not on printed Chinese.
 - **5173 may bind IPv6**; `http://localhost:5173` is the tested URL, `127.0.0.1` may fail.
 - **Do not run parse/split/vectorize in a proof.** They mutate the seed database and call the embedding API; the mapped journeys stop at read-only screens unless the task explicitly covers the pipeline.

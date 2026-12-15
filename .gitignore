@@ -27,9 +27,13 @@ temp/
 site/
 docs/
 _preview/
+_wiki_out/
 _ocr_out.json
 _ocr_pics.json
 _ocr_pics.py
 _ocr_tree.py
 项目结构.png
 picture/
+
+# verification scratch
+.verify/

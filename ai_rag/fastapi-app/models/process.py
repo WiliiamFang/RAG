@@ -71,6 +71,12 @@ class AgentRun(Model):
     # 实际检索次数。执行完要反查它，为 0 说明这次运行根本没检索过
     retrieve_count = fields.IntField(default=0)
     rewrite_count = fields.IntField(default=0)
+    # 成本：prompt_tokens 含命中缓存的部分，cached_tokens 单列，页面按三段计价
+    prompt_tokens = fields.IntField(default=0)
+    completion_tokens = fields.IntField(default=0)
+    cached_tokens = fields.IntField(default=0)
+    cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    model_name = fields.CharField(max_length=64, null=True)
     input_snapshot = fields.TextField(null=True)
     output_summary = fields.TextField(null=True)
     error_message = fields.CharField(max_length=500, null=True)
@@ -96,6 +102,12 @@ class AgentStep(Model):
     step_name = fields.CharField(max_length=255, null=True)
     node_name = fields.CharField(max_length=100, null=True)
     tool_code = fields.CharField(max_length=100, null=True)
+    # 本步消耗的 token；一步可能调多次模型，这里是合计
+    prompt_tokens = fields.IntField(default=0)
+    completion_tokens = fields.IntField(default=0)
+    cached_tokens = fields.IntField(default=0)
+    cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    model_name = fields.CharField(max_length=64, null=True)
     request_params = fields.TextField(null=True)
     response_result = fields.TextField(null=True)
     step_status = fields.CharField(max_length=50, default="运行中")

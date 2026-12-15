@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -48,6 +49,13 @@ const router = createRouter({
         { path: 'evalTask', meta: { name: '批量评测', requiresAdmin: true }, component: () => import('@/views/manager/EvalTask.vue'), },
         // 多份报告并排对比，横向看出每一步优化带来的分数变化
         { path: 'evalDashboard', meta: { name: '策略对比看板', requiresAdmin: true }, component: () => import('@/views/manager/EvalDashboard.vue'), },
+        // Wiki 知识库：由知识库片段聚合成的页面骨架，管理台单独一个入口
+        { path: 'wiki', meta: { name: 'Wiki 知识库', requiresAdmin: true }, component: () => import('@/views/manager/WikiPage.vue'), },
+        // Wiki 问答：只用 wiki 小节回答，引用可点回上面的页面
+        { path: 'wikiAsk', meta: { name: 'Wiki 问答', requiresAdmin: true }, component: () => import('@/views/manager/WikiAskPage.vue'), },
+        // Wiki 问答运行记录：照 agentRun 的样子看每次问答的检索/生成链路
+        { path: 'wikiRun', meta: { name: 'Wiki 问答运行记录', requiresAdmin: true }, component: () => import('@/views/manager/WikiRun.vue'), },
+        { path: 'billing', meta: { name: '计费中心', requiresAdmin: true }, component: () => import('@/views/manager/Billing.vue'), },
         { path: 'person', meta: { name: '个人资料' }, component: () => import('@/views/manager/Person.vue'), },
         { path: 'password', meta: { name: '修改密码' }, component: () => import('@/views/manager/Password.vue'), },
         // 新路由
@@ -92,6 +100,15 @@ router.beforeEach((to) => {
   // 普通用户误访问时退回管理端首页而不是白屏
   if (to.meta.requiresAdmin && user.role !== 'ADMIN') {
     return '/manager/home'
+  }
+})
+
+// 懒加载的页面 chunk 拉不到时（开发服务停了、发布后浏览器拿旧缓存），
+// vue-router 只在控制台报错，用户看到的只是"点了没反应"。补一条人能看懂的提示。
+router.onError((error, to) => {
+  const message = String(error && error.message ? error.message : error)
+  if (/dynamically imported module|Importing a module script failed|Failed to fetch/i.test(message)) {
+    ElMessage.error('页面资源加载失败，请刷新重试（若刚改过代码，确认前端服务还在运行）')
   }
 })
 

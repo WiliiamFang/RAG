@@ -8,11 +8,14 @@
 
 import json
 import uuid
+from decimal import Decimal
 
 from ai import graph as agent_graph
 from common.exception_handler import CustomException
 from common.times import cost_millis, now
 from models import AgentRun, AgentStep, KnowledgeChunk
+
+from ai import usage
 
 ERROR_MAX_LENGTH = 500
 # 写进 agent_step 的入参和返回最多留多少字，防止一条记录撑到几十 KB
@@ -39,6 +42,9 @@ class StepRecorder:
 
     async def __call__(self, node: str, name: str, request: dict, response: dict) -> None:
         self.index += 1
+        # 这一步跑了哪些模型调用，就从计量器里取走哪些，单独算这一步的钱
+        meter = usage.current()
+        bill = usage.summarize(meter.consume() if meter else [])
         await AgentStep.create(
             run_id=self.run_id,
             step_index=self.index,
@@ -52,6 +58,11 @@ class StepRecorder:
             start_time=now(),
             end_time=now(),
             cost_millis=0,
+            prompt_tokens=bill["prompt_tokens"],
+            completion_tokens=bill["completion_tokens"],
+            cached_tokens=bill["cached_tokens"],
+            cost=Decimal(str(bill["cost"])),
+            model_name=bill["model_name"] or None,
         )
         if self.on_progress is not None:
             # response 里带着这一步的判定结论（相不相关、有没有支撑），
@@ -123,6 +134,8 @@ async def run(
         start_time=started,
     )
     recorder = StepRecorder(run_record.id, on_progress=on_progress)
+    # 上下文计量器：状态图里所有模型调用都会累到这一次运行上
+    meter = usage.start()
     try:
         compiled = agent_graph.build_graph()
         final_state = await compiled.ainvoke(
@@ -148,6 +161,7 @@ async def run(
             )
         answer = final_state.get("answer") or ""
         references = await _fill_references(final_state.get("documents") or [])
+        bill = meter.summary()
         await AgentRun.filter(id=run_record.id).update(
             run_status="已完成",
             current_step=recorder.index,
@@ -157,6 +171,11 @@ async def run(
             output_summary=answer[:5000],
             end_time=now(),
             cost_millis=cost_millis(started),
+            prompt_tokens=bill["prompt_tokens"],
+            completion_tokens=bill["completion_tokens"],
+            cached_tokens=bill["cached_tokens"],
+            cost=Decimal(str(bill["cost"])),
+            model_name=bill["model_name"] or None,
         )
         return {
             "run_id": run_record.id,
@@ -168,9 +187,14 @@ async def run(
             "retry_count": final_state.get("retry_count", 0),
             "total_step": recorder.index,
             "cost_millis": cost_millis(started),
+            "cost": bill["cost"],
+            "prompt_tokens": bill["prompt_tokens"],
+            "completion_tokens": bill["completion_tokens"],
+            "cached_tokens": bill["cached_tokens"],
         }
     except Exception as exc:
         message = exc.message if isinstance(exc, CustomException) else f"执行失败：{exc}"
+        bill = meter.summary()
         await AgentRun.filter(id=run_record.id).update(
             run_status="运行失败",
             current_step=recorder.index,
@@ -178,8 +202,15 @@ async def run(
             error_message=message[:ERROR_MAX_LENGTH],
             end_time=now(),
             cost_millis=cost_millis(started),
+            prompt_tokens=bill["prompt_tokens"],
+            completion_tokens=bill["completion_tokens"],
+            cached_tokens=bill["cached_tokens"],
+            cost=Decimal(str(bill["cost"])),
+            model_name=bill["model_name"] or None,
         )
         raise CustomException(message)
+    finally:
+        usage.stop()
 
 
 async def select_runs(
@@ -212,6 +243,11 @@ async def select_runs(
                 "output_summary": item.output_summary,
                 "error_message": item.error_message,
                 "cost_millis": item.cost_millis,
+                "prompt_tokens": item.prompt_tokens,
+                "completion_tokens": item.completion_tokens,
+                "cached_tokens": item.cached_tokens,
+                "cost": float(item.cost or 0),
+                "model_name": item.model_name,
                 "create_time": item.create_time,
             }
             for item in runs
@@ -237,6 +273,11 @@ async def select_steps(run_id: int) -> dict:
             "output_summary": run_record.output_summary,
             "error_message": run_record.error_message,
             "cost_millis": run_record.cost_millis,
+            "prompt_tokens": run_record.prompt_tokens,
+            "completion_tokens": run_record.completion_tokens,
+            "cached_tokens": run_record.cached_tokens,
+            "cost": float(run_record.cost or 0),
+            "model_name": run_record.model_name,
             "create_time": run_record.create_time,
         },
         "steps": [
@@ -251,6 +292,11 @@ async def select_steps(run_id: int) -> dict:
                 "step_status": step.step_status,
                 "error_message": step.error_message,
                 "cost_millis": step.cost_millis,
+                "prompt_tokens": step.prompt_tokens,
+                "completion_tokens": step.completion_tokens,
+                "cached_tokens": step.cached_tokens,
+                "cost": float(step.cost or 0),
+                "model_name": step.model_name,
             }
             for step in steps
         ],

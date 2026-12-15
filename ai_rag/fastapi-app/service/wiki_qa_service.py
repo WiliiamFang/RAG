@@ -11,9 +11,10 @@
 
 import json
 import uuid
+from decimal import Decimal
 from typing import AsyncGenerator, List
 
-from ai import model_factory, prompt_loader, wiki_store
+from ai import model_factory, prompt_loader, usage, wiki_store
 from common.exception_handler import CustomException
 from common.times import cost_millis, now
 from models.wiki import (
@@ -283,6 +284,7 @@ async def _write_step(
     cost: int | None = None,
     status: str = "成功",
     error: str | None = None,
+    bill: dict | None = None,
 ) -> None:
     """记一条链路步骤。写失败不影响问答本身，只丢一条明细。"""
     try:
@@ -296,6 +298,11 @@ async def _write_step(
             step_status=status,
             error_message=error,
             cost_millis=cost,
+            prompt_tokens=(bill or {}).get("prompt_tokens", 0),
+            completion_tokens=(bill or {}).get("completion_tokens", 0),
+            cached_tokens=(bill or {}).get("cached_tokens", 0),
+            cost=Decimal(str((bill or {}).get("cost", 0))),
+            model_name=(bill or {}).get("model_name") or None,
         )
     except Exception:  # noqa: BLE001 记录是旁路，不能反过来打断回答
         pass
@@ -326,6 +333,7 @@ async def answer_stream(
     """
     started = now()
     run = None
+    meter = None
     answer_text = ""
     try:
         run = await WikiAskRun.create(
@@ -335,6 +343,8 @@ async def answer_stream(
             question=(question or "").strip()[:1000],
             status="运行中",
         )
+        # 这次问答里所有模型调用的 token 都会累到这个计量器上
+        meter = usage.start()
 
         found = await locate_sections(question, space_id)
         sections = found["sections"]
@@ -377,9 +387,21 @@ async def answer_stream(
                     "cost_millis": total,
                     "stats": found.get("stats", {}),
                     "run_id": run.id,
+                    "cost": 0,
+                    "kb_cost": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "cached_tokens": 0,
                 },
             )
             return
+
+        # 引用的页面在成稿时花了多少，就是这次回答的「知识库价格」
+        page_ids = sorted({item.get("page_id") for item in sections if item.get("page_id")})
+        kb_cost = 0.0
+        if page_ids:
+            pages = await WikiPage.filter(id__in=page_ids).values("id", "build_cost")
+            kb_cost = round(sum(float(page.get("build_cost") or 0) for page in pages), 6)
 
         await _write_step(
             run.id, 2, "选定小节", "select",
@@ -388,7 +410,8 @@ async def answer_stream(
                 "sections": [
                     {k: item.get(k) for k in ("no", "page_title", "heading", "score")}
                     for item in sections
-                ]
+                ],
+                "kb_cost": kb_cost,
             },
             cost_millis(started),
         )
@@ -436,26 +459,43 @@ async def answer_stream(
             answer_text += text
             yield _event("delta", {"text": text})
 
+        # 生成阶段结束：把这次调用的 token 归到「模型生成」这一步
+        gen_bill = usage.summarize(meter.consume())
         await _write_step(
             run.id, 5, "模型生成", "generate",
             {
                 "model": str(getattr(config, "model_name", None) or getattr(config, "model", "") or ""),
                 "first_token_ms": first_token_ms,
             },
-            {"chars": len(answer_text), "stream_cost_ms": cost_millis(gen_start)},
+            {
+                "chars": len(answer_text),
+                "stream_cost_ms": cost_millis(gen_start),
+                "prompt_tokens": gen_bill["prompt_tokens"],
+                "cached_tokens": gen_bill["cached_tokens"],
+                "completion_tokens": gen_bill["completion_tokens"],
+                "cost": gen_bill["cost"],
+            },
             cost_millis(gen_start),
+            bill=gen_bill,
         )
 
         total = cost_millis(started)
+        bill = meter.summary()
         run.status = "已完成"
         run.answer = answer_text
         run.cost_millis = total
         run.citations = _dump(sections)
+        run.prompt_tokens = bill["prompt_tokens"]
+        run.completion_tokens = bill["completion_tokens"]
+        run.cached_tokens = bill["cached_tokens"]
+        run.cost = Decimal(str(bill["cost"]))
+        run.kb_cost = Decimal(str(kb_cost))
+        run.model_name = bill["model_name"] or None
         await run.save()
         await _write_step(
             run.id, 6, "完成", "done",
             {"sections": len(sections)},
-            {"cost_millis": total, "answer_chars": len(answer_text)},
+            {"cost_millis": total, "answer_chars": len(answer_text), "cost": bill["cost"], "kb_cost": kb_cost},
             total,
         )
         yield _event(
@@ -466,6 +506,11 @@ async def answer_stream(
                 "cost_millis": total,
                 "stats": found.get("stats", {}),
                 "run_id": run.id,
+                "cost": bill["cost"],
+                "kb_cost": kb_cost,
+                "prompt_tokens": bill["prompt_tokens"],
+                "cached_tokens": bill["cached_tokens"],
+                "completion_tokens": bill["completion_tokens"],
             },
         )
     except CustomException as exc:
@@ -475,6 +520,8 @@ async def answer_stream(
         await _fail(run, str(exc), answer_text)
         yield _event("error", {"message": f"回答失败：{exc}"})
     finally:
+        if meter is not None:
+            usage.stop()
         # 浏览器中途关页面时生成器被取消，走到这里把“运行中”收成“已停止”
         if run is not None and run.status == "运行中":
             try:
@@ -523,6 +570,12 @@ async def select_runs(
                 "first_token_millis": row.first_token_millis,
                 "error_message": row.error_message,
                 "cost_millis": row.cost_millis,
+                "cost": float(row.cost or 0),
+                "kb_cost": float(row.kb_cost or 0),
+                "prompt_tokens": row.prompt_tokens,
+                "completion_tokens": row.completion_tokens,
+                "cached_tokens": row.cached_tokens,
+                "model_name": row.model_name,
                 "create_time": row.create_time.strftime("%Y-%m-%d %H:%M:%S") if row.create_time else "",
             }
             for row in rows
@@ -552,6 +605,12 @@ async def select_steps(run_id: int) -> dict:
             "cost_millis": run.cost_millis,
             "error_message": run.error_message,
             "answer": run.answer,
+            "cost": float(run.cost or 0),
+            "kb_cost": float(run.kb_cost or 0),
+            "prompt_tokens": run.prompt_tokens,
+            "completion_tokens": run.completion_tokens,
+            "cached_tokens": run.cached_tokens,
+            "model_name": run.model_name,
             "create_time": run.create_time.strftime("%Y-%m-%d %H:%M:%S") if run.create_time else "",
         },
         "citations": json.loads(run.citations) if run.citations else [],
@@ -566,6 +625,11 @@ async def select_steps(run_id: int) -> dict:
                 "step_status": step.step_status,
                 "error_message": step.error_message,
                 "cost_millis": step.cost_millis,
+                "cost": float(step.cost or 0),
+                "prompt_tokens": step.prompt_tokens,
+                "completion_tokens": step.completion_tokens,
+                "cached_tokens": step.cached_tokens,
+                "model_name": step.model_name,
             }
             for step in steps
         ],

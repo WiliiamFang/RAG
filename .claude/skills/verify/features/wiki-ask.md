@@ -28,7 +28,7 @@ node .claude/skills/verify/scripts/verify.mjs drive wiki-ask
 3. 先等正文 >30 字，隔 1 秒再读一次，字数必须变大（**这条才是流式证据**；只等最终 >40 字会把“一次性蹦出来”放过去）；
 4. 等 `.cite-item` ≥ 1，记录每条引用文本；
 5. 等 `.typing` 消失且 `.answer-body .md-body` 文本 > 40 字（模型流式结束）；
-6. 断言回答操作区有「查看链路」按钮；
+6. 断言回答操作区有「查看链路」按钮，且 `.answer-meta` 里出现 `¥…· N/M tokens`（成本链路断了就没有这一行）；
 7. 点第一条来源卡片，等 `.source-drawer .drawer-body` 出现，断言摘录 ≥ 40 字；
 8. 点抽屉里的「在 Wiki 中打开原文」，断言 URL 变成 `/manager/wiki` 且带 `sec`，且 `#sec-<id>` 在 DOM 里；
 9. 打开 `/manager/wikiRun`，表格 ≥ 1 行，点第一行「链路」，抽屉时间线 ≥ 4 步，页面无横向溢出；
@@ -47,4 +47,5 @@ node .claude/skills/verify/scripts/verify.mjs drive wiki-ask
 - 新增模型必须同时写进 `models/__init__.py` 的 import 与 `__all__`，否则运行时才报 `default_connection for the model ... cannot be None`——`generate_schemas` 也不会给它建表。
 - 表结构没有迁移框架：`wiki_ask_run` / `wiki_ask_step` 的 DDL 在 `ai_rag_wiki.sql` 末尾，已有库跑 `scripts/wiki_ask_trace_schema.py` 补建；`Tortoise.generate_schemas(safe=True)` 对已存在的表仍会发 CREATE，不可靠。
 - `/wiki/runs` 的 `space_id` 用 str 接参再转 int：前端清空筛选会传 `space_id=`，按 int 声明会被 FastAPI 直接 422。
+- 成本按 DeepSeek 官网价估算（`ai/pricing.py`）：`qwen-plus` 映射到 `deepseek-flash` 档；高峰（工作日 9–12、14–18）单价翻倍，所以同一条问题上午和晚上跑出来的金额会差一倍，断言只校验“有金额”，不校验具体数值。
 - 产物：`.verify/evidence/wiki-ask-*/` 下四张截图；失败时先看 `event: error`，再看 `.verify/logs/backend.err.log` 的 traceback。

@@ -66,6 +66,12 @@ class WikiPage(Model):
     status = fields.CharField(max_length=20, default="已生成")
     # 页面每次重编译版本加一，便于前端缓存失效
     version = fields.IntField(default=1)
+    # 成稿（写入）时的成本：build_source 区分实测与按正文估算
+    build_prompt_tokens = fields.IntField(default=0)
+    build_completion_tokens = fields.IntField(default=0)
+    build_cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    build_model = fields.CharField(max_length=64, null=True)
+    build_source = fields.CharField(max_length=16, null=True)
     sort_no = fields.IntField(default=0)
     create_time = fields.DatetimeField(auto_now_add=True)
     update_time = fields.DatetimeField(auto_now=True)
@@ -175,6 +181,13 @@ class WikiAskRun(Model):
     answer = fields.TextField(null=True)
     # 引用快照 JSON，页面详情直接回放，不用再查 wiki 表
     citations = fields.TextField(null=True)
+    # 成本：本次问答的 token 与费用 + 引用页面在成稿时的构建成本（知识库价格）
+    prompt_tokens = fields.IntField(default=0)
+    completion_tokens = fields.IntField(default=0)
+    cached_tokens = fields.IntField(default=0)
+    cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    kb_cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    model_name = fields.CharField(max_length=64, null=True)
     error_message = fields.CharField(max_length=500, null=True)
     cost_millis = fields.BigIntField(null=True)
     create_time = fields.DatetimeField(auto_now_add=True)
@@ -199,6 +212,12 @@ class WikiAskStep(Model):
     request_params = fields.TextField(null=True)
     response_result = fields.TextField(null=True)
     step_status = fields.CharField(max_length=20, default="成功")
+    # 本步的 token 与费用（generate 步骤会把这次生成的用量记在这里）
+    prompt_tokens = fields.IntField(default=0)
+    completion_tokens = fields.IntField(default=0)
+    cached_tokens = fields.IntField(default=0)
+    cost = fields.DecimalField(max_digits=12, decimal_places=6, default=0)
+    model_name = fields.CharField(max_length=64, null=True)
     error_message = fields.CharField(max_length=500, null=True)
     cost_millis = fields.BigIntField(null=True)
     create_time = fields.DatetimeField(auto_now_add=True)

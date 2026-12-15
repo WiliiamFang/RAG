@@ -8,6 +8,7 @@ Verification entry points for the admin console. Each file answers, from the use
 | 知识库管理 | `/manager/knowledgeBase` | `drive knowledge-base` | table rows render, `/knowledgeBase/selectPage` total ≥ 6 |
 | 检索测试 | `/manager/retrievalTest` | `drive retrieval-test` | KB selector + 检索 controls render |
 | Wiki 知识库 | `/manager/wiki` | `drive wiki` | space tree renders, `/wiki/space/list` non-empty |
+| Wiki 问答 | `/manager/wikiAsk` | `drive wiki-ask` | 流式增量增长，答案卡带 `¥ 成本` 与 `N/M tokens`，引用可跳回 `#sec-<id>` |
 | Wiki 问答 | `/manager/wikiAsk` | `drive wiki-ask` | 流式增长（1 秒内字数上涨）、6 条引用、来源抽屉、跳回原文 |
 | Wiki 运行记录 | `/manager/wikiRun` | `drive wiki-ask`（末段） | 列表有记录，链路抽屉 ≥ 4 步时间线 |
 

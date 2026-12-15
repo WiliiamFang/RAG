@@ -39,6 +39,12 @@
         <el-table-column prop="context_chars" label="资料字数" width="90" />
         <el-table-column prop="first_token_millis" label="首字(ms)" width="90" />
         <el-table-column prop="cost_millis" label="耗时(ms)" width="95" />
+        <!-- 本次调用 + 当时写入知识库的价格，两笔钱分开列 -->
+        <el-table-column label="调用+知识库" width="150">
+          <template #default="scope">
+            <span class="mono">¥{{ money(scope.row.cost) }} + ¥{{ money(scope.row.kb_cost) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="create_time" label="时间" width="170" />
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="scope">
@@ -74,6 +80,15 @@
           <span>首字 {{ data.detail.run.first_token_millis || '-' }} ms</span>
           <span>总耗时 {{ data.detail.run.cost_millis || '-' }} ms</span>
         </div>
+        <!-- 成本拆成三笔：本次生成、被引用页面的写入成本、合计 -->
+        <div class="cost">
+          <span>输入 <b>{{ data.detail.run.prompt_tokens || 0 }}</b> tokens（缓存命中 {{ data.detail.run.cached_tokens || 0 }}）</span>
+          <span>输出 <b>{{ data.detail.run.completion_tokens || 0 }}</b> tokens</span>
+          <span>本次调用 <b>¥{{ money(data.detail.run.cost) }}</b></span>
+          <span>知识库写入 <b>¥{{ money(data.detail.run.kb_cost) }}</b></span>
+          <span>合计 <b>¥{{ money(totalCost(data.detail.run)) }}</b></span>
+          <span class="muted">按 DeepSeek 官网价估算 · {{ data.detail.run.model_name || '-' }}</span>
+        </div>
         <el-alert v-if="data.detail.run.error_message" :title="data.detail.run.error_message" type="error" :closable="false" style="margin-bottom: 10px" />
 
         <el-tabs>
@@ -94,6 +109,10 @@
                 <div class="step-name">
                   {{ step.step_name }}
                   <el-tag v-if="step.step_status !== '成功'" type="danger" size="small">{{ step.step_status }}</el-tag>
+                </div>
+                <!-- 只有 generate 这类真调模型的步骤才有 token，其余步骤不显示这行 -->
+                <div v-if="step.prompt_tokens || step.completion_tokens" class="step-cost">
+                  tokens {{ step.prompt_tokens || 0 }} / {{ step.completion_tokens || 0 }} · ¥{{ money(step.cost) }}
                 </div>
                 <details v-if="step.request_params" class="io">
                   <summary>入参</summary>
@@ -229,6 +248,16 @@ const pretty = (text) => {
   }
 }
 
+// 金额都很小，保留 6 位再截掉末尾 0
+const money = (value) => {
+  const n = Number(value || 0)
+  if (!n) return '0'
+  return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+// 本次调用 + 知识库写入，就是这条问答的总价
+const totalCost = (run) => Number(run?.cost || 0) + Number(run?.kb_cost || 0)
+
 onMounted(() => {
   loadSpaces()
   // 从问答页“查看链路”跳过来时带 run=<id>，直接打开那次运行
@@ -246,6 +275,10 @@ onMounted(() => {
 .muted { color: #909399; font-size: 12px; }
 .question { font-size: 16px; font-weight: 600; margin: 0 0 10px; color: #303133; }
 .metrics { display: flex; flex-wrap: wrap; gap: 8px 18px; color: #606266; font-size: 13px; padding: 10px 12px; background: #f7f8fa; border-radius: 6px; margin-bottom: 12px; }
+.cost { display: flex; flex-wrap: wrap; gap: 8px 16px; color: #303133; font-size: 13px; padding: 10px 12px; background: #f0f7ff; border: 1px solid #d9ecff; border-radius: 6px; margin-bottom: 12px; }
+.cost b { color: #1f6feb; }
+.step-cost { font-size: 12px; color: #409eff; margin: 2px 0 4px; }
+.mono { font-family: Consolas, monospace; }
 .step-name { font-weight: 600; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
 .io { margin: 4px 0; }
 .io summary { cursor: pointer; color: #409eff; font-size: 12px; }

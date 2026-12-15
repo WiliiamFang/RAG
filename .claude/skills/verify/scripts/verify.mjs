@@ -392,6 +392,13 @@ const scenarios = {
     if (!answered) throw new StepError('answer', 'answer did not stream in', null);
     const length = await evaluate(cdp, "(document.querySelector('.answer-body .md-body')?.innerText || '').trim().length");
     steps.push(`answer chars=${length}`);
+    // 每条回答都带成本：¥ 本次 + tokens，缺一个都说明计价链路断了
+    const costMeta = await evaluate(
+      cdp,
+      "([...document.querySelectorAll('.answer-meta')].map(e => e.innerText.replace(/\\s+/g, ' ')).find(t => t.includes('¥') && t.includes('tokens')) || '')",
+    );
+    if (!costMeta) throw new StepError('cost', 'answer cost meta missing', null);
+    steps.push(`cost meta: ${costMeta.slice(0, 60)}`);
     // 每条回答都能回到链路：问答页必须有“查看链路”入口
     const hasRunLink = await evaluate(
       cdp,

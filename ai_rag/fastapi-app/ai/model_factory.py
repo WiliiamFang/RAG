@@ -16,6 +16,8 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from common.exception_handler import CustomException
 from models import AiModelConfig
 
+from ai import usage
+
 CHAT = "对话模型"
 EMBEDDING = "向量模型"
 RERANK = "重排模型"
@@ -53,6 +55,10 @@ def build_chat_model(config: AiModelConfig, temperature: float = 0.0) -> ChatOpe
         # 超时和重试次数写在这里，避免某次网络抖动让整个问答链路挂掉
         timeout=60,
         max_retries=2,
+        # 流式调用时让服务端在最后一帧带上 usage，否则拿不到 token 数
+        stream_usage=True,
+        # 记账：每次调用的 token 数累加到当前上下文的 UsageMeter 上
+        callbacks=[usage.UsageCallback(config.model_name)],
     )
 
 

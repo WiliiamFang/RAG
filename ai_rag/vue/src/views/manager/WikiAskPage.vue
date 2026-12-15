@@ -69,6 +69,11 @@
                 <span v-if="msg.citations.length" class="answer-meta">引用 {{ msg.citations.length }} 节</span>
                 <span v-if="msg.chunks" class="answer-meta">命中 {{ msg.chunks }} 片段</span>
                 <span v-if="msg.cost" class="answer-meta">{{ (msg.cost / 1000).toFixed(1) }}s</span>
+                <!-- 成本：本次生成 + 引用页面的知识库写入价，按 DeepSeek 官网价估算 -->
+                <span v-if="msg.price" class="answer-meta">
+                  ¥{{ money(msg.price) }}<template v-if="msg.kbCost"> + 知识库 ¥{{ money(msg.kbCost) }}</template>
+                  · {{ msg.promptTokens || 0 }}/{{ msg.completionTokens || 0 }} tokens
+                </span>
                 <span v-if="msg.stopped" class="answer-meta">已停止</span>
               </div>
 
@@ -295,8 +300,7 @@ function historyOf() {
       .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }))
 }
 
-function followUpsOf(citations) {
-  const titles = [...new Set(citations.map((c) => c.page_title).filter(Boolean))]
+function followUpsOf(citations) {  const titles = [...new Set(citations.map((c) => c.page_title).filter(Boolean))]
   const list = titles.slice(0, 2).map((t) => `《${t}》还有哪些补充规定？`)
   list.push('这个流程有没有例外情况？')
   return list.slice(0, 3)
@@ -342,6 +346,10 @@ async function send(text) {
           } else if (event === 'done') {
             msg.streaming = false
             msg.cost = data.cost_millis || 0
+            msg.price = data.cost || 0
+            msg.kbCost = data.kb_cost || 0
+            msg.promptTokens = data.prompt_tokens || 0
+            msg.completionTokens = data.completion_tokens || 0
             msg.chunks = data.chunks ?? msg.chunks
             msg.runId = data.run_id || 0
             msg.followUps = followUpsOf(msg.citations)
@@ -364,9 +372,15 @@ async function send(text) {
   }
 }
 
-function stop() {
-  controller.value?.abort()
+// 金额很小，保留 6 位后去掉末尾 0
+function money(value) {
+  const n = Number(value || 0)
+  if (!n) return '0'
+  return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
 }
+
+function stop() {
+  controller.value?.abort()}
 
 function openRun(runId) {
   router.push({ path: '/manager/wikiRun', query: { run: runId } })

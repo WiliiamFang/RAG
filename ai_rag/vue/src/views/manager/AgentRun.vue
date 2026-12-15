@@ -25,6 +25,17 @@
         <el-table-column prop="total_step" label="步数" width="80" />
         <el-table-column prop="retrieve_count" label="检索" width="80" />
         <el-table-column prop="rewrite_count" label="改写" width="80" />
+        <!-- 这一步花了多少 token、多少钱：输入 / 输出，价格按 DeepSeek 官网价估算 -->
+        <el-table-column label="输入/输出" width="120">
+          <template #default="scope">
+            <span class="mono">{{ scope.row.prompt_tokens || 0 }} / {{ scope.row.completion_tokens || 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="价格（元）" width="110">
+          <template #default="scope">
+            <span class="mono">{{ money(scope.row.cost) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="output_summary" label="最终结论" show-overflow-tooltip />
         <el-table-column prop="error_message" label="失败原因" show-overflow-tooltip />
         <el-table-column prop="cost_millis" label="耗时（ms）" width="110" />
@@ -54,7 +65,12 @@
         <span style="margin-right: 16px">共 {{ data.timeline.run.total_step }} 步</span>
         <span style="margin-right: 16px">检索 {{ data.timeline.run.retrieve_count }} 次</span>
         <span style="margin-right: 16px">改写 {{ data.timeline.run.rewrite_count }} 次</span>
-        <span>耗时 {{ data.timeline.run.cost_millis }} ms</span>
+        <span style="margin-right: 16px">耗时 {{ data.timeline.run.cost_millis }} ms</span>
+        <!-- 成本：输入（含命中缓存）与输出分开列，价格按 DeepSeek 官网价估算 -->
+        <span style="margin-right: 16px">输入 {{ data.timeline.run.prompt_tokens || 0 }} tokens</span>
+        <span style="margin-right: 16px">输出 {{ data.timeline.run.completion_tokens || 0 }} tokens</span>
+        <span style="margin-right: 16px">合计 ¥{{ money(data.timeline.run.cost) }}</span>
+        <span>计费模型 {{ data.timeline.run.model_name || '-' }}</span>
       </div>
       <!-- 每一步一个时间线节点，节点名对应状态图里的节点 -->
       <el-timeline style="max-height: 460px; overflow: auto; padding-left: 6px">
@@ -68,6 +84,10 @@
           <!-- 入参和返回原样展示，看模型每一步到底判断了什么 -->
           <div style="font-size: 12px; color: #666">入参：{{ step.request_params }}</div>
           <div style="font-size: 12px; color: #666">返回：{{ step.response_result }}</div>
+          <!-- 只有真正调了模型的步骤才有 token，检索类步骤这里显示 0 -->
+          <div v-if="step.prompt_tokens || step.completion_tokens" style="font-size: 12px; color: #409eff">
+            本步 tokens {{ step.prompt_tokens || 0 }} / {{ step.completion_tokens || 0 }} · ¥{{ money(step.cost) }}
+          </div>
           <div v-if="step.error_message" style="font-size: 12px; color: #f56c6c">失败：{{ step.error_message }}</div>
         </el-timeline-item>
       </el-timeline>
@@ -121,8 +141,14 @@ const viewTimeline = (runId) => {
   })
 }
 
+// 金额都很小，统一保留 6 位再去掉末尾 0，避免 0.007024 被显示成 0.01
+const money = (value) => {
+  const n = Number(value || 0)
+  if (!n) return '0'
+  return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+}
+
 const statusColor = (status) => {
-  // 已完成绿色、失败红色、运行中蓝色
   if (status === '已完成') {
     return 'success'
   }
@@ -159,3 +185,7 @@ if (runId) {
   viewTimeline(runId)
 }
 </script>
+
+<style scoped>
+.mono { font-family: Consolas, monospace; }
+</style>

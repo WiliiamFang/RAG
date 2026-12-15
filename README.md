@@ -256,6 +256,26 @@ Wiki 建好之后可以直接问：入口 `/manager/wikiAsk`（管理台「Wiki 
 
 > 表结构：`ai_rag_wiki.sql` 末尾的 `wiki_ask_run` / `wiki_ask_step` 用 `CREATE TABLE IF NOT EXISTS`，重复执行不会清空历史记录。已有库单独升级可跑 `scripts/wiki_ask_trace_schema.py`。
 
+### 成本核算
+
+每次模型调用都会由 `ai/usage.py` 从 LangChain 回调里取 usage（输入 / 缓存命中 / 输出），再交给 `ai/pricing.py` 按 DeepSeek 官网价换算成钱：
+
+| 模型 | 缓存命中（元/百万） | 缓存未命中（元/百万） | 输出（元/百万） |
+|---|---|---|---|
+| deepseek-flash | 0.02（高峰 0.04） | 1（高峰 2） | 4（高峰 8） |
+| deepseek-v4-pro | 0.15（高峰 0.30） | 4.5（高峰 9） | 13.5（高峰 27） |
+
+高峰指北京时间周一至周五 9:00–12:00、14:00–18:00，其余时段按闲时价；项目实际跑的是 `qwen-plus`，不在 DeepSeek 价目表里，所以统一按 `deepseek-flash` 价估算并在页面上标注“按 DeepSeek 官网价估算”。
+
+落库字段：`agent_run` / `agent_step` / `wiki_ask_run` / `wiki_ask_step` 都带 `prompt_tokens`、`completion_tokens`、`cached_tokens`、`cost`、`model_name`；`wiki_page` 另有 `build_prompt_tokens` / `build_completion_tokens` / `build_cost`，记录这页在生成时花了多少。查询时按 `model_name` 与时间判断当时是高峰还是闲时——计费发生在写入那一刻。
+
+页面上的读法：
+
+- Agent 运行记录：列表有「输入/输出」和「价格（元）」两列，抽屉头部是这次运行的总账，时间线里每个真正调了模型的步骤单独标 `tokens / ¥`（检索类步骤没有 token）。
+- Wiki 运行记录：列表「调用+知识库」两笔钱并列，抽屉里拆成 `本次调用` + `知识库写入` + `合计`，生成步骤单独标价；回答页的答案卡也直接显示 `¥本次 + 知识库 ¥ + tokens`。
+
+已有历史页面可以跑 `scripts/wiki_build_cost_backfill.py` 按字数估算回填（标 `build_source='估算'`），新页面由 `scripts/wiki_llm_compose.py` 在生成时写入实测值。
+
 覆盖率的分母只统计**已向量化**的片段：父子分块产生的父块按设计不向量化，若把它们算进去，覆盖率会永远停在 79% 左右。
 
 ---
@@ -267,7 +287,7 @@ cd ai_rag/fastapi-app
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-- 196 条用例，覆盖登录鉴权、知识库、检索、SSE、Agent 运行、评测等
+- 206 条用例，覆盖登录鉴权、知识库、检索、SSE、Agent 运行、Wiki 问答与成本核算、评测等
 - 测试直接连开发库，`tests/conftest.py` 用统一标记 `单元测试专用` 区分并自动清理测试数据，跑之前不要指向生产库
 - Windows 下测试与向量检索都要求 Selector 事件循环，`main.py` 已显式指定 `loop_factory`
 

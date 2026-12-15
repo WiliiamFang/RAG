@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tortoise import Tortoise
 
-from ai import model_factory, prompt_loader
+from ai import model_factory, prompt_loader, usage
 from models import PromptTemplate
 from models.wiki import WikiPage, WikiSection, WikiSectionSource, WikiSpace
 from settings import TORTOISE_ORM
@@ -273,17 +273,35 @@ async def run(space_id: int, dry_run: bool) -> None:
     for group in groups:
         labels = " + ".join(item["page"].title for item in group)
         print(f"[{len(group)} 页] {labels}")
-        meta = await compose_meta(group, model)
-        # 先用元信息标题给小节润色，再统一落库；标题不一致时以元信息为准
-        page_title = meta.get("title") or group[0]["page"].title
-        joined, _ = build_digest(group)
-        # 顺序改写：每节都要看到上一节的结尾，才能删掉跨节重复的句子；35 节串行约 1-2 分钟
-        rewritten, prev_tail = [], ""
-        for entry in joined:
-            result = await compose_section(page_title, entry["section"], model, semaphore, prev_tail)
-            rewritten.append(result)
-            prev_tail = result["content"][-200:]
-        await apply(group, meta, rewritten, dry_run)
+        # 这一组成稿花了多少 token：记在合并后的主页面，作为「写入时价格」
+        meter = usage.start()
+        try:
+            meta = await compose_meta(group, model)
+            # 先用元信息标题给小节润色，再统一落库；标题不一致时以元信息为准
+            page_title = meta.get("title") or group[0]["page"].title
+            joined, _ = build_digest(group)
+            # 顺序改写：每节都要看到上一节的结尾，才能删掉跨节重复的句子；35 节串行约 1-2 分钟
+            rewritten, prev_tail = [], ""
+            for entry in joined:
+                result = await compose_section(page_title, entry["section"], model, semaphore, prev_tail)
+                rewritten.append(result)
+                prev_tail = result["content"][-200:]
+            await apply(group, meta, rewritten, dry_run)
+            bill = meter.summary()
+            if not dry_run:
+                await WikiPage.filter(id=group[0]["page"].id).update(
+                    build_prompt_tokens=bill["prompt_tokens"],
+                    build_completion_tokens=bill["completion_tokens"],
+                    build_cost=bill["cost"],
+                    build_model=bill["model_name"] or None,
+                    build_source="实测",
+                )
+            print(
+                f"    成本：输入 {bill['prompt_tokens']} / 输出 {bill['completion_tokens']} tokens"
+                f"，约 {bill['cost']:.6f} 元"
+            )
+        finally:
+            usage.stop()
 
 
 def main() -> None:

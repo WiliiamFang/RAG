@@ -1625,6 +1625,7 @@ INSERT INTO `prompt_template` VALUES (8, 'EVAL_SPLIT_STATEMENTS', '评测拆分�
 INSERT INTO `prompt_template` VALUES (9, 'EVAL_JUDGE_SUPPORT', '评测判断是否有支撑', '效果评测', '下面是一段资料和若干条陈述。请逐条判断每条陈述能否由这段资料推出。\n按陈述顺序输出，每行一个\"是\"或\"否\"，不要编号，不要输出其他内容。\n\n资料：\n{context}\n\n陈述：\n{statements}', 'context,statements', '是', '一次判断多条，比逐条调用省很多次模型调用。', '2026-09-03 21:09:50', '2026-09-03 21:09:50');
 INSERT INTO `prompt_template` VALUES (10, 'EVAL_JUDGE_RELEVANCE', '评测判断片段相关性', '效果评测', '下面是一个问题和若干段资料。请逐段判断该资料对回答这个问题是否有用。\n按资料顺序输出，每行一个\"是\"或\"否\"，不要编号，不要输出其他内容。\n\n问题：{question}\n\n资料：\n{contexts}', 'question,contexts', '是', '算上下文精度用，判断召回的片段有没有用。', '2026-09-03 21:09:50', '2026-09-03 21:09:50');
 INSERT INTO `prompt_template` VALUES (11, 'EVAL_REVERSE_QUESTION', '评测反推问题', '效果评测', '请阅读下面这段回答，推测它最可能是在回答什么问题。\n只输出这个问题本身，不要输出其他内容。\n\n回答：\n{answer}', 'answer', '是', '算答案相关性用，反推出的问题和原问题越接近，说明答案越切题。', '2026-09-03 21:09:50', '2026-09-03 21:09:50');
+INSERT INTO `prompt_template` VALUES (12, 'WIKI_ANSWER', 'Wiki 问答', 'Wiki 问答', '你是企业知识库的 Wiki 编辑助手。下面是从 Wiki 中检索到的若干小节，它们是回答的唯一依据。\n\n规则：\n1. 只使用【】编号小节里的信息，不要编造；小节之间冲突时，以更具体、更新的说法为准，并指出存在不同说法。\n2. 先用一句话直接回答，再分点给要点；涉及操作的按步骤写。\n3. 每个要点末尾标注依据，格式：《页面标题》· 小节标题。\n4. 资料不足时直接回答“Wiki 中没有找到相关说明”，不要猜测。\n5. 用简体中文，不要复述问题，不要输出与问题无关的内容。\n\n小节资料：\n{context}\n\n问题：{question}', 'context,question', '是', '只用 wiki 小节回答，答案带小节引用。', '2026-12-15 15:20:00', '2026-12-15 15:20:00');
 
 -- ----------------------------
 -- Table structure for qa_app

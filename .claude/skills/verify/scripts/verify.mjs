@@ -340,9 +340,69 @@ const scenarios = {
     await shot(cdp, file);
     return { screenshot: file, asserted: ['space selector', `page items=${pages}`, `api spaces=${count}`] };
   },
-};
+  // Wiki 问答：只用 wiki 小节回答，引用可点回 Wiki 页面并定位小节
+  async 'wiki-ask'({ cdp, evidence, steps }) {
+    const user = await login(cdp, evidence, steps);
+    steps.push('open /manager/wikiAsk');
+    await navigate(cdp, `${WEB}/manager/wikiAsk`);
+    await waitFor(cdp, "!!document.querySelector('.ask-input textarea')", 'wiki ask textarea');
 
-/* ------------------------------ commands ------------------------------ */
+    steps.push('type question and submit');
+    await evaluate(cdp, `(() => {
+      const el = document.querySelector('.ask-input textarea');
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+      desc.set.call(el, '出差住宿报销标准是多少');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.ask-btn').click();
+      return true;
+    })()`);
+
+    // citations 在正文之前到达：先看到引用，再等答案流完
+    const cites = await waitFor(cdp, "document.querySelectorAll('.cite-item').length", 'wiki citations');
+    if (cites < 1) throw new StepError('citations', 'no wiki sections cited', cites);
+    const headings = await evaluate(
+      cdp,
+      "[...document.querySelectorAll('.cite-item')].map(el => el.innerText.replace(/\\s+/g, ' ').slice(0, 40))",
+    );
+    steps.push(`citations=${cites}: ${headings.join(' || ')}`);
+
+    const answered = await waitFor(
+      cdp,
+      "!document.querySelector('.typing') && (document.querySelector('.answer-body .md-body')?.innerText || '').trim().length > 40",
+      'wiki answer text',
+      90000,
+    );
+    if (!answered) throw new StepError('answer', 'answer did not stream in', null);
+    const length = await evaluate(cdp, "(document.querySelector('.answer-body .md-body')?.innerText || '').trim().length");
+    steps.push(`answer chars=${length}`);
+    const file = path.join(evidence, 'wiki-ask.png');
+    await shot(cdp, file);
+
+    steps.push('click first citation');
+    const first = await evaluate(cdp, `(() => {
+      const el = document.querySelector('.cite-item');
+      const text = el.innerText;
+      el.click();
+      return text.replace(/\\s+/g, ' ').slice(0, 30);
+    })()`);
+    const jumped = await waitFor(cdp, "location.pathname === '/manager/wiki' && !!new URLSearchParams(location.search).get('sec')", 'jump to wiki section');
+    if (!jumped) throw new StepError('jump', 'citation did not navigate to wiki page', null);
+    const secId = await evaluate(cdp, "new URLSearchParams(location.search).get('sec')");
+    // 页面详情是异步加载的，直接等目标小节的 id 出现，别只等“有任意小节”
+    const exists = await waitFor(cdp, `!!document.getElementById('sec-' + ${JSON.stringify(secId)})`, `section sec-${secId}`, 30000);
+    if (!exists) throw new StepError('anchor', `section #sec-${secId} missing in page`, secId);
+    steps.push(`jumped to sec-${secId} (${first})`);
+
+    const jumpFile = path.join(evidence, 'wiki-ask-jump.png');
+    await shot(cdp, jumpFile);
+    const spaces = await api(cdp, user.token, '/wiki/space/list');
+    const count = Array.isArray(spaces) ? spaces.length : (spaces.list ? spaces.list.length : 0);
+    return {
+      screenshots: [file, jumpFile],
+      asserted: [`citations=${cites}`, `answer chars=${length}`, `api spaces=${count}`, `anchored sec-${secId}`],
+    };
+  },
+};
 
 async function doctor() {
   const report = { root: ROOT, checks: {}, problems: [] };
@@ -430,6 +490,6 @@ if (command === 'doctor') {
   const ok = await drive(arg);
   process.exit(ok ? 0 : 1);
 } else {
-  console.error('usage: verify.mjs doctor | drive <login|knowledge-base|retrieval-test|wiki>');
+  console.error('usage: verify.mjs doctor | drive <login|knowledge-base|retrieval-test|wiki|wiki-ask>');
   process.exit(2);
 }

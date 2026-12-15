@@ -1,17 +1,25 @@
-"""Wiki 知识库接口。
+"""Wiki 读接口 + Wiki 问答。
 
-只读为主：空间列表、页面列表、页面详情、小节出处。
-接口挂在 /wiki 下，由 main.py 的包扫描自动注册，不需要改入口文件。
+本期做“看”和“问”：空间/页面/小节/来源都是只读；问答只依据 wiki 小节回答，
+证据单位是小节而不是片段，回答里带可点击的小节引用。
 """
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
 
 from common.auth import get_current_user
 from common.result import Result
 from models import User
-from service import wiki_service
+from service import wiki_qa_service, wiki_service
 
 router = APIRouter(prefix="/wiki")
+
+
+class AskPayload(BaseModel):
+    question: str = ""
+    # 不传表示在所有空间里问；传了就只在这个知识库空间里找
+    space_id: int | None = None
 
 
 @router.get("/space/list")
@@ -40,3 +48,9 @@ async def page_detail(page_id: int, _: User = Depends(get_current_user)):
 async def section_sources(section_id: int, _: User = Depends(get_current_user)):
     # 点“出处”角标时取完整原文，避免详情接口把整篇文档带回来
     return Result.success(await wiki_service.list_sources(section_id))
+
+
+@router.post("/ask")
+async def ask(payload: AskPayload, _: User = Depends(get_current_user)):
+    """Wiki 问答：sse 流式返回 citations → delta → done。"""
+    return EventSourceResponse(wiki_qa_service.answer_stream(payload.question, payload.space_id))

@@ -33,9 +33,13 @@ def test_login_with_wrong_password_returns_business_error():
 
 
 def test_login_success_returns_token():
-    """初始化数据里的管理员账号能登录，并拿到 token。"""
+    """初始化数据里的管理员账号能登录，并拿到 token。
+
+    种子数据（ai_rag.sql）里 admin 的密码就是 admin，不是 123456：
+    旧用例按 123456 写，一直和种子数据对不上，这里按 SQL 里的值来。
+    """
     with TestClient(app) as client:
-        response = client.post("/login", json={"username": "admin", "password": "123456"})
+        response = client.post("/login", json={"username": "admin", "password": "admin"})
     body = response.json()
     assert body["code"] == "200"
     assert body["data"]["role"] == "ADMIN"

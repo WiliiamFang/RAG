@@ -95,6 +95,7 @@
               <span>Wiki 知识库</span>
             </template>
             <el-menu-item index="/manager/wiki">Wiki 页面</el-menu-item>
+            <el-menu-item index="/manager/wikiAsk">Wiki 问答</el-menu-item>
           </el-sub-menu>
           <el-sub-menu v-if="data.user.role === 'ADMIN'" index="2">
             <template #title>

@@ -1,6 +1,6 @@
-﻿---
+---
 name: verify
-description: Launch and drive the 高级企业知识库平台 (FastAPI RAG backend on :9090 + Vue 3 admin console on :5173) in a real headless Chrome, and capture proof for admin-console features such as login, knowledge bases, retrieval test, and Wiki pages. Use whenever you need to prove this app's UI or API actually works instead of trusting unit tests.
+description: Launch and drive the 高级企业知识库平台 (FastAPI RAG backend on :9090 + Vue 3 admin console on :5173) in a real headless Chrome, and capture proof for admin-console features such as login, knowledge bases, retrieval test, Wiki pages, and Wiki-based Q&A. Use whenever you need to prove this app's UI or API actually works instead of trusting unit tests.
 ---
 
 # Verify: 高级企业知识库平台
@@ -52,6 +52,7 @@ node .claude/skills/verify/scripts/verify.mjs drive login
 node .claude/skills/verify/scripts/verify.mjs drive knowledge-base
 node .claude/skills/verify/scripts/verify.mjs drive retrieval-test
 node .claude/skills/verify/scripts/verify.mjs drive wiki
+node .claude/skills/verify/scripts/verify.mjs drive wiki-ask
 ```
 
 What each one proves:
@@ -62,6 +63,7 @@ What each one proves:
 | `knowledge-base` | 知识库管理 table | at least one `.el-table__body tr`; `GET /knowledgeBase/selectPage` total ≥ 6 |
 | `retrieval-test` | 检索测试 page | page renders the KB selector + 检索 button, no console error banner |
 | `wiki` | Wiki 知识库 page | space tree renders with at least one space node |
+| `wiki-ask` | Wiki 问答 page | ask a question, ≥1 `.cite-item` appears, streamed answer > 40 chars, first citation jumps to `/manager/wiki` and anchors `#sec-<id>` |
 
 Each scenario exits non-zero on the first failed assertion and prints `{ok:false, scenario, step, error}`. Chrome is always closed on exit, success or failure.
 
@@ -100,6 +102,7 @@ Kills only PIDs recorded in `.verify/state.json` (process tree, because uvicorn 
 - **Business errors are HTTP 200.** `{code:"401"}` still comes back 200; assert on `code`, never on status.
 - **Auth is a custom header.** `request.js` sends `token: user.token`; login stores the whole response under localStorage key `xm-user`, not `token`.
 - **uvicorn reload** means the process listening on 9090 is a child of the one you started. `taskkill /T` is required; killing the parent alone leaves the port held.
+- **uvicorn reload can hang on Windows.** StatReload occasionally logs `Reloading...` and never comes back, so the old code keeps answering. After editing any `.py`, run `app.ps1 stop` then `app.ps1 start` before you trust a drive result.
 - **Chinese text + PowerShell 5.1**: console rendering can look garbled; assert on JSON fields, not on printed Chinese.
 - **5173 may bind IPv6**; `http://localhost:5173` is the tested URL, `127.0.0.1` may fail.
 - **Do not run parse/split/vectorize in a proof.** They mutate the seed database and call the embedding API; the mapped journeys stop at read-only screens unless the task explicitly covers the pipeline.

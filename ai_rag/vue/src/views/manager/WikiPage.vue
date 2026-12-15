@@ -117,9 +117,12 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request.js'
 import MarkdownText from '@/components/MarkdownText.vue'
+
+const route = useRoute()
 
 const spaces = ref([])
 const spaceId = ref(null)
@@ -140,8 +143,10 @@ const totalSources = computed(() =>
 const loadSpaces = () => {
   request.get('/wiki/space/list').then(res => {
     spaces.value = res.data || []
-    // 默认选中第一个空间，省一次手动点击
-    if (!spaceId.value && spaces.value.length) {
+    // 带 page 参数从问答页跳过来时，空间由详情决定，不能先默认选第一个，
+    // 否则两个请求会互相覆盖，最后打开的是第一个空间的首页
+    const deepPage = Number(route.query.page || 0)
+    if (!spaceId.value && !deepPage && spaces.value.length) {
       spaceId.value = spaces.value[0].id
       loadPages()
     }
@@ -152,8 +157,8 @@ const loadPages = () => {
   if (!spaceId.value) return
   request.get('/wiki/page/list', { params: { space_id: spaceId.value, keyword: keyword.value } }).then(res => {
     pages.value = res.data || []
-    // 当前页被筛掉了就自动打开第一条，避免右侧停在旧内容
-    if (pages.value.length && !pages.value.some(p => p.id === activePageId.value)) {
+    // 只在还没有选中页时自动打开第一条；已有目标页（含深链）就别抢
+    if (pages.value.length && !activePageId.value) {
       openPage(pages.value[0].id)
     }
     if (!pages.value.length) {
@@ -191,7 +196,37 @@ const showFullSource = (chunkId) => {
   })
 }
 
+// 从 Wiki 问答点引用跳过来时带 page / sec 两个参数：
+// 先按 page_id 取详情拿到 space_id，再切空间、开页面，最后把目标小节滚进视野
+const openFromQuery = () => {
+  const pageId = Number(route.query.page || 0)
+  if (!pageId) return
+  request.get('/wiki/page/detail/' + pageId).then(res => {
+    const data = res.data
+    if (!data?.page) return
+    spaceId.value = data.space?.id || data.page.space_id
+    loadPages()
+    openPage(pageId)
+    const secId = Number(route.query.sec || 0)
+    if (!secId) return
+    // 详情是异步回来的，正文渲染要再等一帧；最多重试 6 次（约 1.8 秒）
+    let tries = 0
+    const locate = () => {
+      const el = document.getElementById('sec-' + secId)
+      if (!el) {
+        if (tries++ < 6) setTimeout(locate, 300)
+        return
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      el.classList.add('sec-flash')
+      setTimeout(() => el.classList.remove('sec-flash'), 1800)
+    }
+    setTimeout(locate, 300)
+  })
+}
+
 loadSpaces()
+openFromQuery()
 </script>
 
 <style scoped>
@@ -328,11 +363,19 @@ loadSpaces()
 .doc-section {
   padding: 4px 0 18px 0;
   border-bottom: 1px solid #f2f3f5;
+  /* 从问答页跳过来时滚到顶部，留出吸顶条的高度 */
+  scroll-margin-top: 12px;
 
   &:last-child {
     border-bottom: none;
     padding-bottom: 0;
   }
+}
+
+/* 跳转命中的小节闪一下，否则滚过去也看不出落在哪 */
+.doc-section.sec-flash {
+  background: #eef4ff;
+  transition: background 0.4s ease;
 }
 
 .doc-section-title {

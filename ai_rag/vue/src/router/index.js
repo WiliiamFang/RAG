@@ -50,6 +50,8 @@ const router = createRouter({
         { path: 'evalDashboard', meta: { name: '策略对比看板', requiresAdmin: true }, component: () => import('@/views/manager/EvalDashboard.vue'), },
         // Wiki 知识库：由知识库片段聚合成的页面骨架，管理台单独一个入口
         { path: 'wiki', meta: { name: 'Wiki 知识库', requiresAdmin: true }, component: () => import('@/views/manager/WikiPage.vue'), },
+        // Wiki 问答：只用 wiki 小节回答，引用可点回上面的页面
+        { path: 'wikiAsk', meta: { name: 'Wiki 问答', requiresAdmin: true }, component: () => import('@/views/manager/WikiAskPage.vue'), },
         { path: 'person', meta: { name: '个人资料' }, component: () => import('@/views/manager/Person.vue'), },
         { path: 'password', meta: { name: '修改密码' }, component: () => import('@/views/manager/Password.vue'), },
         // 新路由

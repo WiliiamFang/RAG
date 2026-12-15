@@ -78,7 +78,13 @@
 
         <el-tabs>
           <el-tab-pane :label="`链路步骤 (${data.detail.steps.length})`">
-            <el-timeline style="max-height: 52vh; overflow: auto; padding-left: 4px">
+            <!-- 链路记录上线前的历史运行没有步骤，给一句明确的话，别让抽屉看起来像坏了 -->
+            <el-empty
+                v-if="!data.detail.steps.length"
+                description="这次运行没有记录到步骤（可能早于链路记录上线）"
+                :image-size="70"
+            />
+            <el-timeline v-else style="max-height: 52vh; overflow: auto; padding-left: 4px">
               <el-timeline-item
                   v-for="step in data.detail.steps"
                   :key="step.id"

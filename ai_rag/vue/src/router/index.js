@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -98,6 +99,15 @@ router.beforeEach((to) => {
   // 普通用户误访问时退回管理端首页而不是白屏
   if (to.meta.requiresAdmin && user.role !== 'ADMIN') {
     return '/manager/home'
+  }
+})
+
+// 懒加载的页面 chunk 拉不到时（开发服务停了、发布后浏览器拿旧缓存），
+// vue-router 只在控制台报错，用户看到的只是"点了没反应"。补一条人能看懂的提示。
+router.onError((error, to) => {
+  const message = String(error && error.message ? error.message : error)
+  if (/dynamically imported module|Importing a module script failed|Failed to fetch/i.test(message)) {
+    ElMessage.error('页面资源加载失败，请刷新重试（若刚改过代码，确认前端服务还在运行）')
   }
 })
 

@@ -190,7 +190,7 @@ async def locate_sections(
             "vector_hits": len(vector_hits),
             "kb_ids": kb_ids,
             "space_ids": [space.id for space in spaces],
-            "space_name": "、".join(space_names.values()),
+            "space_name": _scope_name(space_id, spaces),
             "queries": outcome.get("queries", []),
             "stats": await _scope_stats(spaces),
         }
@@ -239,11 +239,18 @@ async def locate_sections(
         "vector_hits": len(vector_hits),
         "kb_ids": kb_ids,
         "space_ids": [space.id for space in spaces],
-        "space_name": "、".join(space_names.values()),
+        "space_name": _scope_name(space_id, spaces),
         "queries": outcome.get("queries", []),
         "stats": await _scope_stats(spaces),
         "_context_sections": picked,
     }
+
+
+def _scope_name(space_id: int | None, spaces: List[WikiSpace]) -> str:
+    """全部空间时不要拼三个库名——表格列放不下，也会让“空间”这一列失去辨识度。"""
+    if space_id:
+        return spaces[0].name if spaces else ""
+    return f"全部空间（{len(spaces)} 个库）" if spaces else "全部空间"
 
 
 async def _scope_stats(spaces: List[WikiSpace]) -> dict:

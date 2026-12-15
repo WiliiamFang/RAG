@@ -155,3 +155,48 @@ CREATE TABLE `wiki_build_task` (
     PRIMARY KEY (`id`) USING BTREE,
     INDEX `idx_wiki_task_space` (`space_id` ASC, `status` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'wiki 生成任务' ROW_FORMAT = Dynamic;
+
+-- -------------------------------------------------------------
+-- wiki_ask_run / wiki_ask_step：Wiki 问答的运行记录与链路步骤
+-- 与 agent_run / agent_step 对齐，用于管理台“Wiki 运行记录”页
+-- 日志表用 IF NOT EXISTS：重复执行脚本不清空历史问答
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `wiki_ask_run` (
+    `id` int NOT NULL AUTO_INCREMENT COMMENT '运行ID',
+    `run_no` varchar(64) NOT NULL COMMENT '运行编号，列表展示用',
+    `user_id` int NULL DEFAULT NULL COMMENT '提问用户ID',
+    `space_id` int NULL DEFAULT NULL COMMENT '限定空间ID，空表示全部空间',
+    `space_name` varchar(255) NULL DEFAULT NULL COMMENT '空间名快照',
+    `question` varchar(1000) NOT NULL COMMENT '用户问题',
+    `status` varchar(20) NOT NULL DEFAULT '运行中' COMMENT '已完成/无命中/失败/已停止',
+    `sections_count` int NOT NULL DEFAULT 0 COMMENT '引用小节数',
+    `chunks` int NOT NULL DEFAULT 0 COMMENT '片段召回数',
+    `context_chars` int NOT NULL DEFAULT 0 COMMENT '上下文资料字数',
+    `first_token_millis` bigint NULL DEFAULT NULL COMMENT '首字延迟（ms）',
+    `answer` longtext NULL COMMENT '答案原文',
+    `citations` longtext NULL COMMENT '引用快照 JSON',
+    `error_message` varchar(500) NULL DEFAULT NULL COMMENT '失败原因',
+    `cost_millis` bigint NULL DEFAULT NULL COMMENT '总耗时（ms）',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`) USING BTREE,
+    UNIQUE INDEX `uk_wiki_ask_run_no`(`run_no` ASC) USING BTREE,
+    INDEX `idx_wiki_ask_run_status`(`status` ASC) USING BTREE,
+    INDEX `idx_wiki_ask_run_space`(`space_id` ASC) USING BTREE,
+    INDEX `idx_wiki_ask_run_time`(`create_time` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'wiki 问答运行记录' ROW_FORMAT = Dynamic;
+
+CREATE TABLE IF NOT EXISTS `wiki_ask_step` (
+    `id` bigint NOT NULL AUTO_INCREMENT COMMENT '步骤ID',
+    `run_id` int NOT NULL COMMENT '运行ID',
+    `step_index` int NOT NULL DEFAULT 0 COMMENT '步骤序号',
+    `step_name` varchar(100) NULL DEFAULT NULL COMMENT '步骤中文名',
+    `node_name` varchar(50) NULL DEFAULT NULL COMMENT '链路节点',
+    `request_params` longtext NULL COMMENT '入参 JSON',
+    `response_result` longtext NULL COMMENT '返回 JSON',
+    `step_status` varchar(20) NOT NULL DEFAULT '成功' COMMENT '成功/失败/跳过',
+    `error_message` varchar(500) NULL DEFAULT NULL COMMENT '失败原因',
+    `cost_millis` bigint NULL DEFAULT NULL COMMENT '本步耗时（ms）',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`) USING BTREE,
+    INDEX `idx_wiki_ask_step_run`(`run_id` ASC, `step_index` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'wiki 问答链路步骤' ROW_FORMAT = Dynamic;

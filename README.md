@@ -35,7 +35,8 @@
 | 检索调试台 | 同一问题多策略召回对比，定位是检索问题还是评分 Prompt 问题 | 检索调试 |
 | 评测体系 | 评测集、评测用例、评测任务、报告，含 precision@k、引用支撑度等指标 | 效果评测 |
 | Wiki | 片段向量聚类 → 页面骨架 → LLM 成稿 → 去重润色，管理台浏览并回溯原文 | Wiki 知识库 |
-| Wiki 问答 | 以 Wiki 小节为证据单位问答：片段只用于定位小节，回答引用小节并可跳回原文，无命中不编造 | Wiki 问答 |
+| Wiki 问答 | 以 Wiki 小节为证据单位问答：片段只用于定位小节，逐字流式输出，回答引用小节并可跳回原文，无命中不编造 | Wiki 问答 |
+| Wiki 运行记录 | 每次 Wiki 问答落一条运行 + 步骤：检索 → 选证 → 上下文 → Prompt → 生成，能看到每一环的入参与返回 | Wiki 运行记录 |
 | 系统管理 | 用户、角色、菜单、AI 模型配置、Prompt 模板、Agent 工具注册 | 系统管理 / AI 配置 |
 
 ---
@@ -108,7 +109,7 @@ CREATE DATABASE ai_rag DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 ```text
 ai_rag.sql          -- 25 张业务表 + 演示数据
-ai_rag_wiki.sql     -- Wiki 表，并给 qa_app 增加 wiki_mode 列
+ai_rag_wiki.sql     -- Wiki 表（含问答运行记录 wiki_ask_run / wiki_ask_step），并给 qa_app 增加 wiki_mode 列
 ```
 
 PostgreSQL（向量库）：
@@ -251,6 +252,10 @@ Wiki 建好之后可以直接问：入口 `/manager/wikiAsk`（管理台「Wiki 
 
 回答页按商业 Wiki 产品的阅读路径做：首屏示例卡 → 检索态 → 逐字输出 + 光标 → 编号来源卡片 / 正文上标 → 右侧来源抽屉（摘录 + 匹配分 + “在 Wiki 中打开原文”）→ 追问 chips / 复制 / 重新生成 / 停止。参考的是 Perplexity 的编号引用与来源卡、Notion AI 的块级跳转、Dify 的引用分段详情；没有照搬需要额外数据的“证据高亮”和“置信度徽标”。
 
+每次问答都会落 `wiki_ask_run` + `wiki_ask_step`，入口 `/manager/wikiRun`（「Wiki 知识库 → Wiki 运行记录」），形状对齐 Agent 运行记录：列表看状态 / 引用节数 / 召回片段 / 资料字数 / 首字延迟，抽屉里是六步时间线（retrieve → select → context → prompt → generate → done），每步入参与返回都可展开；回答页的「查看链路」直接带 `run` 参数跳过来。
+
+> 表结构：`ai_rag_wiki.sql` 末尾的 `wiki_ask_run` / `wiki_ask_step` 用 `CREATE TABLE IF NOT EXISTS`，重复执行不会清空历史记录。已有库单独升级可跑 `scripts/wiki_ask_trace_schema.py`。
+
 覆盖率的分母只统计**已向量化**的片段：父子分块产生的父块按设计不向量化，若把它们算进去，覆盖率会永远停在 79% 左右。
 
 ---
@@ -304,6 +309,7 @@ Windows 上 `localhost` 可能解析到 `::1`，旧的 vite 进程和新进程�
 
 - 这是教学/演示项目：文件上传下载接口未做鉴权，CORS 放开，JWT 密钥写在配置文件里，上线前需要逐项收紧
 - 两个数据库之间没有外键，一致性由应用层维护；Wiki 与知识库解耦，删除知识库不会连带删除 Wiki
-- `qa_app.wiki_mode` 已建列（RAG / WIKI / MIXED），主问答链路仍走 RAG 与 Agentic RAG；Wiki 目前有两条独立入口——`/manager/wiki` 浏览页面，`/manager/wikiAsk` 以小节为证据问答，二者都不读该列
-- Wiki 问答只认小节，图片、表格图、时序图没有正文，因此问不出它们承载的信息；小节得分阈值 0.45 是实测值（相关问题 0.6+，无关问题 0.30~0.35），换 embedding 模型需要重测
+- `qa_app.wiki_mode` 已建列（RAG / WIKI / MIXED），主问答链路仍走 RAG 与 Agentic RAG；Wiki 目前是独立入口——`/manager/wiki` 浏览页面、`/manager/wikiAsk` 以小节为证据问答、`/manager/wikiRun` 回放问答链路，三者都不读该列
+- Wiki 问答只认小节，图片、表格图、时序图没有正文，因此问不出它们承载的信息；小节得分阈值 0.40 是实测值（相关问题 0.6+，无关问题 0.30~0.35），换 embedding 模型需要重测
+- Wiki 问答的链路记录是“问答时写”：`retrieve → select → context → prompt → generate → done` 六步，检索为空时没有 generate 步；运行记录只存本次快照，不回流到 Wiki 页面
 - 演示数据里的向量是用 1024 维模型生成的，换模型必须整库重新向量化

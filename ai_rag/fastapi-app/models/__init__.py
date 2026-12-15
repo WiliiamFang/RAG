@@ -42,6 +42,8 @@ from models.process import (
 )
 from models.user import User
 from models.wiki import (
+    WikiAskRun,
+    WikiAskStep,
     WikiBuildTask,
     WikiPage,
     WikiPageLink,
@@ -82,4 +84,6 @@ __all__ = [
     "WikiSectionSource",
     "WikiPageLink",
     "WikiBuildTask",
+    "WikiAskRun",
+    "WikiAskStep",
 ]

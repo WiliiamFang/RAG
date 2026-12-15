@@ -146,3 +146,62 @@ class WikiBuildTask(Model):
 
     class Meta:
         table = "wiki_build_task"
+
+
+class WikiAskRun(Model):
+    """Wiki 问答运行记录表。
+
+    一次提问就是一条运行记录：问了什么、在哪个范围问、召回了多少片段/小节、
+    最终引用了哪几节、回答了多久、有没有走无命中或报错，全部落在这里。
+    时间线要看每一步的输入输出，明细在 wiki_ask_step。
+    """
+
+    id = fields.IntField(primary_key=True)
+    # 运行编号，列表和日志里用它做人类可读的标识
+    run_no = fields.CharField(max_length=64, unique=True)
+    user_id = fields.IntField(null=True)
+    space_id = fields.IntField(null=True)
+    # 冗余空间名：空间改名后历史记录仍然还原当时的范围
+    space_name = fields.CharField(max_length=255, null=True)
+    question = fields.CharField(max_length=1000)
+    # 已完成 / 无命中 / 失败 / 已停止
+    status = fields.CharField(max_length=20, default="运行中")
+    sections_count = fields.IntField(default=0)
+    chunks = fields.IntField(default=0)
+    # 拼给模型的资料段字符数，直观看出上下文预算用得满不满
+    context_chars = fields.IntField(default=0)
+    # 首字延迟：检索 + prompt 渲染 + 模型首个 token
+    first_token_millis = fields.BigIntField(null=True)
+    answer = fields.TextField(null=True)
+    # 引用快照 JSON，页面详情直接回放，不用再查 wiki 表
+    citations = fields.TextField(null=True)
+    error_message = fields.CharField(max_length=500, null=True)
+    cost_millis = fields.BigIntField(null=True)
+    create_time = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "wiki_ask_run"
+
+
+class WikiAskStep(Model):
+    """Wiki 问答步骤表。
+
+    和 AgentStep 同一套思路：node_name 是链路节点（retrieve/select/context/
+    prompt/generate/done），step_name 是给人看的中文名，request/response 存
+    JSON 字符串，前端按 step_index 画时间线。
+    """
+
+    id = fields.BigIntField(primary_key=True)
+    run_id = fields.IntField()
+    step_index = fields.IntField(default=0)
+    step_name = fields.CharField(max_length=100, null=True)
+    node_name = fields.CharField(max_length=50, null=True)
+    request_params = fields.TextField(null=True)
+    response_result = fields.TextField(null=True)
+    step_status = fields.CharField(max_length=20, default="成功")
+    error_message = fields.CharField(max_length=500, null=True)
+    cost_millis = fields.BigIntField(null=True)
+    create_time = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "wiki_ask_step"

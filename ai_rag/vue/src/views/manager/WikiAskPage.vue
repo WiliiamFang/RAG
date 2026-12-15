@@ -110,6 +110,7 @@
 
               <div v-if="!msg.streaming" class="answer-actions">
                 <button class="link-btn" @click="copy(msg)">复制</button>
+                <button v-if="msg.runId" class="link-btn" @click="openRun(msg.runId)">查看链路</button>
                 <button v-if="index === messages.length - 1 && msg.content" class="link-btn" @click="regenerate(index)">
                   重新生成
                 </button>
@@ -184,7 +185,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MarkdownText from '@/components/MarkdownText.vue'
@@ -307,17 +308,20 @@ async function send(text) {
   }
   const prior = historyOf()
   messages.value.push({ role: 'user', content: text })
-  const msg = {
+  // reactive：流式 delta 是对同一对象的增量赋值，普通对象不会触发 Vue 重渲染，
+  // 页面就会表现成“等 done 时一次性蹦出来”。
+  const msg = reactive({
     role: 'assistant',
     content: '',
     citations: [],
     chunks: 0,
     cost: 0,
+    runId: 0,
     streaming: true,
     stopped: false,
     error: '',
     followUps: []
-  }
+  })
   messages.value.push(msg)
   question.value = ''
   streaming.value = true
@@ -339,6 +343,7 @@ async function send(text) {
             msg.streaming = false
             msg.cost = data.cost_millis || 0
             msg.chunks = data.chunks ?? msg.chunks
+            msg.runId = data.run_id || 0
             msg.followUps = followUpsOf(msg.citations)
           } else if (event === 'error') {
             msg.error = data.message || '回答失败'
@@ -361,6 +366,10 @@ async function send(text) {
 
 function stop() {
   controller.value?.abort()
+}
+
+function openRun(runId) {
+  router.push({ path: '/manager/wikiRun', query: { run: runId } })
 }
 
 function regenerate(index) {

@@ -369,6 +369,20 @@ const scenarios = {
     );
     steps.push(`citations=${cites}: ${headings.join(' || ')}`);
 
+    // 先取到“已经冒字”的时刻，再隔 1 秒取第二次：两次长度都在涨，才叫流式
+    const streamed = await waitFor(
+      cdp,
+      "(document.querySelector('.answer-body .md-body')?.innerText || '').length > 30",
+      'answer starts streaming',
+      60000,
+    );
+    if (!streamed) throw new StepError('stream', 'answer never started', null);
+    const grow1 = await evaluate(cdp, "(document.querySelector('.answer-body .md-body')?.innerText || '').length");
+    await sleep(1000);
+    const grow2 = await evaluate(cdp, "(document.querySelector('.answer-body .md-body')?.innerText || '').length");
+    if (grow2 <= grow1) throw new StepError('stream', `answer did not grow while streaming (${grow1} -> ${grow2})`, grow1);
+    steps.push(`stream growth ${grow1} -> ${grow2} chars/1s`);
+
     const answered = await waitFor(
       cdp,
       "!document.querySelector('.typing') && (document.querySelector('.answer-body .md-body')?.innerText || '').trim().length > 40",
@@ -378,6 +392,13 @@ const scenarios = {
     if (!answered) throw new StepError('answer', 'answer did not stream in', null);
     const length = await evaluate(cdp, "(document.querySelector('.answer-body .md-body')?.innerText || '').trim().length");
     steps.push(`answer chars=${length}`);
+    // 每条回答都能回到链路：问答页必须有“查看链路”入口
+    const hasRunLink = await evaluate(
+      cdp,
+      "[...document.querySelectorAll('.answer-actions button')].some(b => b.innerText.includes('查看链路'))",
+    );
+    if (!hasRunLink) throw new StepError('run-link', 'no 查看链路 button on answer', null);
+    steps.push('answer has 查看链路 entry');
     const file = path.join(evidence, 'wiki-ask.png');
     await shot(cdp, file);
 
@@ -408,11 +429,33 @@ const scenarios = {
 
     const jumpFile = path.join(evidence, 'wiki-ask-jump.png');
     await shot(cdp, jumpFile);
+
+    // 链路页：列表有记录，点“链路”能看到这次问答的步骤时间线
+    steps.push('open /manager/wikiRun');
+    await navigate(cdp, `${WEB}/manager/wikiRun`);
+    const rows = await waitFor(cdp, "document.querySelectorAll('.el-table__row').length", 'wiki run rows', 20000);
+    if (rows < 1) throw new StepError('wiki-run', 'no wiki ask runs listed', rows);
+    await evaluate(cdp, "document.querySelector('.el-table__row .el-button').click()");
+    const runSteps = await waitFor(cdp, "document.querySelectorAll('.el-drawer .el-timeline-item').length", 'run timeline', 20000);
+    if (runSteps < 4) throw new StepError('wiki-run', `timeline too short (${runSteps})`, runSteps);
+    steps.push(`wiki run rows=${rows} timeline steps=${runSteps}`);
+    const runOverflow = await evaluate(cdp, "document.documentElement.scrollWidth - window.innerWidth");
+    if (runOverflow > 2) throw new StepError('wiki-run', `horizontal overflow ${runOverflow}px`, runOverflow);
+    const runFile = path.join(evidence, 'wiki-run.png');
+    await shot(cdp, runFile);
     const spaces = await api(cdp, user.token, '/wiki/space/list');
     const count = Array.isArray(spaces) ? spaces.length : (spaces.list ? spaces.list.length : 0);
     return {
-      screenshots: [file, drawerFile, jumpFile],
-      asserted: [`citations=${cites}`, `answer chars=${length}`, `drawer chars=${excerpt}`, `api spaces=${count}`, `anchored sec-${secId}`],
+      screenshots: [file, drawerFile, jumpFile, runFile],
+      asserted: [
+        `stream ${grow1}->${grow2}/s`,
+        `citations=${cites}`,
+        `answer chars=${length}`,
+        `drawer chars=${excerpt}`,
+        `api spaces=${count}`,
+        `anchored sec-${secId}`,
+        `wiki runs timeline=${runSteps}`,
+      ],
     };
   },
 };

@@ -10,12 +10,20 @@
 """
 
 import json
+import uuid
 from typing import AsyncGenerator, List
 
 from ai import model_factory, prompt_loader, wiki_store
 from common.exception_handler import CustomException
 from common.times import cost_millis, now
-from models.wiki import WikiPage, WikiSection, WikiSectionSource, WikiSpace
+from models.wiki import (
+    WikiAskRun,
+    WikiAskStep,
+    WikiPage,
+    WikiSection,
+    WikiSectionSource,
+    WikiSpace,
+)
 from service import retrieval_service
 
 # 单个小节的正文上限：小节通常 200-1500 字，超长的截断，避免一个页面吃掉整个上下文
@@ -156,7 +164,8 @@ async def locate_sections(
     space_names = {space.kb_id: space.name for space in spaces}
 
     best: dict[int, float] = {}
-    for hit in await _vector_hits(question.strip(), spaces, limit):
+    vector_hits = await _vector_hits(question.strip(), spaces, limit)
+    for hit in vector_hits:
         score = float(hit.get("score") or 0.0)
         if score >= MIN_SECTION_SCORE and score > best.get(hit["section_id"], -1):
             best[hit["section_id"]] = score
@@ -178,6 +187,10 @@ async def locate_sections(
         return {
             "sections": [],
             "chunks": len(results),
+            "vector_hits": len(vector_hits),
+            "kb_ids": kb_ids,
+            "space_ids": [space.id for space in spaces],
+            "space_name": "、".join(space_names.values()),
             "queries": outcome.get("queries", []),
             "stats": await _scope_stats(spaces),
         }
@@ -223,6 +236,10 @@ async def locate_sections(
     return {
         "sections": [{k: v for k, v in item.items() if k != "content_md"} for item in picked],
         "chunks": len(results),
+        "vector_hits": len(vector_hits),
+        "kb_ids": kb_ids,
+        "space_ids": [space.id for space in spaces],
+        "space_name": "、".join(space_names.values()),
         "queries": outcome.get("queries", []),
         "stats": await _scope_stats(spaces),
         "_context_sections": picked,
@@ -238,55 +255,311 @@ async def _scope_stats(spaces: List[WikiSpace]) -> dict:
     }
 
 
-async def answer_stream(
-    question: str, space_id: int | None = None, history: List[dict] | None = None
-) -> AsyncGenerator[dict, None]:
-    """SSE：citations 先发（页面先渲染引用），再逐字发答案，最后 done。"""
-    started = now()
+def _run_no() -> str:
+    """运行编号：WQ + 时间 + 6 位随机，列表里按它认人。"""
+    return "WQ" + now().strftime("%Y%m%d%H%M%S") + uuid.uuid4().hex[:6].upper()
+
+
+def _dump(data) -> str:
+    # 步骤入参/结果可能是一整页小节，落库前截断，别把表撑爆
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    return text if len(text) <= 8000 else text[:8000] + "…"
+
+
+async def _write_step(
+    run_id: int,
+    index: int,
+    step_name: str,
+    node: str,
+    request,
+    response,
+    cost: int | None = None,
+    status: str = "成功",
+    error: str | None = None,
+) -> None:
+    """记一条链路步骤。写失败不影响问答本身，只丢一条明细。"""
     try:
+        await WikiAskStep.create(
+            run_id=run_id,
+            step_index=index,
+            step_name=step_name,
+            node_name=node,
+            request_params=_dump(request),
+            response_result=_dump(response),
+            step_status=status,
+            error_message=error,
+            cost_millis=cost,
+        )
+    except Exception:  # noqa: BLE001 记录是旁路，不能反过来打断回答
+        pass
+
+
+async def _fail(run: WikiAskRun | None, message: str, answer: str = "") -> None:
+    if run is None:
+        return
+    try:
+        run.status = "失败"
+        run.error_message = message[:500]
+        run.answer = answer or run.answer
+        await run.save()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def answer_stream(
+    question: str,
+    space_id: int | None = None,
+    history: List[dict] | None = None,
+    user_id: int | None = None,
+) -> AsyncGenerator[dict, None]:
+    """SSE：citations 先发（页面先渲染引用），再逐字发答案，最后 done。
+
+    全程落 wiki_ask_run / wiki_ask_step：检索、选证、上下文、Prompt、生成、
+    完成各记一步，管理台的「Wiki 调用链路」按运行号回放。
+    """
+    started = now()
+    run = None
+    answer_text = ""
+    try:
+        run = await WikiAskRun.create(
+            run_no=_run_no(),
+            user_id=user_id,
+            space_id=space_id or None,
+            question=(question or "").strip()[:1000],
+            status="运行中",
+        )
+
         found = await locate_sections(question, space_id)
         sections = found["sections"]
+        run.space_name = found.get("space_name")
+        run.chunks = found["chunks"]
+        await run.save(update_fields=["space_name", "chunks"])
+        await _write_step(
+            run.id, 1, "检索 Wiki 小节", "retrieve",
+            {"question": question, "space_id": space_id, "kb_ids": found.get("kb_ids")},
+            {
+                "vector_hits": found.get("vector_hits", 0),
+                "chunk_hits": found["chunks"],
+                "queries": found.get("queries", []),
+                "min_score": MIN_SECTION_SCORE,
+            },
+            cost_millis(started),
+        )
+
         if not sections:
             text = NO_HIT_ANSWER
+            answer_text = text
             yield _event("delta", {"text": text})
+            await _write_step(
+                run.id, 2, "无命中兜底", "fallback",
+                {"min_score": MIN_SECTION_SCORE},
+                {"reason": "最高分低于阈值，不调用模型"},
+                cost_millis(started),
+            )
+            total = cost_millis(started)
+            run.status = "无命中"
+            run.answer = text
+            run.sections_count = 0
+            run.cost_millis = total
+            await run.save()
             yield _event(
                 "done",
                 {
                     "sections": 0,
                     "chunks": found["chunks"],
-                    "cost_millis": cost_millis(started),
+                    "cost_millis": total,
                     "stats": found.get("stats", {}),
+                    "run_id": run.id,
                 },
             )
             return
 
+        await _write_step(
+            run.id, 2, "选定小节", "select",
+            {"min_score": MIN_SECTION_SCORE, "limit": MAX_SECTIONS, "per_page": MAX_SECTIONS_PER_PAGE},
+            {
+                "sections": [
+                    {k: item.get(k) for k in ("no", "page_title", "heading", "score")}
+                    for item in sections
+                ]
+            },
+            cost_millis(started),
+        )
         yield _event(
             "citations",
             {"sections": sections, "chunks": found["chunks"], "stats": found.get("stats", {})},
         )
+
         context = build_wiki_context(found["_context_sections"])
+        run.context_chars = len(context)
+        run.sections_count = len(sections)
+        await run.save(update_fields=["context_chars", "sections_count"])
+        await _write_step(
+            run.id, 3, "拼装上下文", "context",
+            {"sections": len(sections), "budget": MAX_CONTEXT_CHARS},
+            {"chars": len(context), "section_chars": [item["char_count"] for item in sections]},
+            cost_millis(started),
+        )
+
         prompt = await prompt_loader.render(
             "WIKI_ANSWER",
             context=context,
             question=question.strip(),
             history=format_history(history),
         )
+        await _write_step(
+            run.id, 4, "渲染 Prompt", "prompt",
+            {"code": "WIKI_ANSWER", "history_turns": len(history or [])},
+            {"chars": len(prompt)},
+            cost_millis(started),
+        )
+
         config = await model_factory.load_enabled(model_factory.CHAT)
         model = model_factory.build_chat_model(config)
+        gen_start = now()
+        first_token_ms = None
         async for chunk in model.astream(prompt):
             text = str(chunk.content or "")
-            if text:
-                yield _event("delta", {"text": text})
+            if not text:
+                continue
+            if first_token_ms is None:
+                first_token_ms = cost_millis(started)
+                run.first_token_millis = first_token_ms
+                await run.save(update_fields=["first_token_millis"])
+            answer_text += text
+            yield _event("delta", {"text": text})
+
+        await _write_step(
+            run.id, 5, "模型生成", "generate",
+            {
+                "model": str(getattr(config, "model_name", None) or getattr(config, "model", "") or ""),
+                "first_token_ms": first_token_ms,
+            },
+            {"chars": len(answer_text), "stream_cost_ms": cost_millis(gen_start)},
+            cost_millis(gen_start),
+        )
+
+        total = cost_millis(started)
+        run.status = "已完成"
+        run.answer = answer_text
+        run.cost_millis = total
+        run.citations = _dump(sections)
+        await run.save()
+        await _write_step(
+            run.id, 6, "完成", "done",
+            {"sections": len(sections)},
+            {"cost_millis": total, "answer_chars": len(answer_text)},
+            total,
+        )
         yield _event(
             "done",
             {
                 "sections": len(sections),
                 "chunks": found["chunks"],
-                "cost_millis": cost_millis(started),
+                "cost_millis": total,
                 "stats": found.get("stats", {}),
+                "run_id": run.id,
             },
         )
     except CustomException as exc:
+        await _fail(run, exc.message, answer_text)
         yield _event("error", {"message": exc.message})
     except Exception as exc:  # noqa: BLE001 面向使用者的兜底，细节留在后端日志
+        await _fail(run, str(exc), answer_text)
         yield _event("error", {"message": f"回答失败：{exc}"})
+    finally:
+        # 浏览器中途关页面时生成器被取消，走到这里把“运行中”收成“已停止”
+        if run is not None and run.status == "运行中":
+            try:
+                run.status = "已停止"
+                run.answer = answer_text or run.answer
+                await run.save()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def select_runs(
+    status: str = "",
+    space_id: int | None = None,
+    keyword: str = "",
+    page_num: int = 1,
+    page_size: int = 10,
+) -> "PageInfo":
+    """Wiki 问答运行记录列表，字段和 Agent 运行记录对齐，方便并排看。"""
+    from common.result import PageInfo
+
+    query = WikiAskRun.all()
+    if status:
+        query = query.filter(status=status)
+    if space_id:
+        query = query.filter(space_id=space_id)
+    if keyword:
+        query = query.filter(question__icontains=keyword)
+    total = await query.count()
+    rows = (
+        await query.order_by("-id")
+        .offset(max(page_num - 1, 0) * page_size)
+        .limit(page_size)
+    )
+    return PageInfo(
+        total=total,
+        list=[
+            {
+                "id": row.id,
+                "run_no": row.run_no,
+                "space_name": row.space_name,
+                "question": row.question,
+                "status": row.status,
+                "sections_count": row.sections_count,
+                "chunks": row.chunks,
+                "context_chars": row.context_chars,
+                "first_token_millis": row.first_token_millis,
+                "error_message": row.error_message,
+                "cost_millis": row.cost_millis,
+                "create_time": row.create_time.strftime("%Y-%m-%d %H:%M:%S") if row.create_time else "",
+            }
+            for row in rows
+        ],
+    )
+
+
+async def select_steps(run_id: int) -> dict:
+    """一次问答的完整链路：运行头 + 步骤时间线 + 答案与引用回放。"""
+    from common.exception_handler import CustomException as _CustomException
+
+    run = await WikiAskRun.get_or_none(id=run_id)
+    if run is None:
+        raise _CustomException("运行记录不存在")
+    steps = await WikiAskStep.filter(run_id=run_id).order_by("step_index")
+    return {
+        "run": {
+            "id": run.id,
+            "run_no": run.run_no,
+            "space_name": run.space_name,
+            "question": run.question,
+            "status": run.status,
+            "sections_count": run.sections_count,
+            "chunks": run.chunks,
+            "context_chars": run.context_chars,
+            "first_token_millis": run.first_token_millis,
+            "cost_millis": run.cost_millis,
+            "error_message": run.error_message,
+            "answer": run.answer,
+            "create_time": run.create_time.strftime("%Y-%m-%d %H:%M:%S") if run.create_time else "",
+        },
+        "citations": json.loads(run.citations) if run.citations else [],
+        "steps": [
+            {
+                "id": step.id,
+                "step_index": step.step_index,
+                "step_name": step.step_name,
+                "node_name": step.node_name,
+                "request_params": step.request_params,
+                "response_result": step.response_result,
+                "step_status": step.step_status,
+                "error_message": step.error_message,
+                "cost_millis": step.cost_millis,
+            }
+            for step in steps
+        ],
+    }

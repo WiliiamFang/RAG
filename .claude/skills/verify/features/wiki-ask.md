@@ -25,11 +25,14 @@ node .claude/skills/verify/scripts/verify.mjs drive wiki-ask
 
 1. 登录后打开 `/manager/wikiAsk`，等 `.ask-input textarea`；
 2. 用 textarea 原生 setter 写入问题并派发 `input`；**等 `.ask-btn` 不再是 disabled 再点**（v-model 更新后按钮状态要等一帧，同一个 evaluate 里点会点在禁用按钮上）；
-3. 等 `.cite-item` ≥ 1，记录每条引用文本；
-4. 等 `.typing` 消失且 `.answer-body .md-body` 文本 > 40 字（模型流式结束）；
-5. 点第一条来源卡片，等 `.source-drawer .drawer-body` 出现，断言摘录 ≥ 40 字；
-6. 点抽屉里的「在 Wiki 中打开原文」，断言 URL 变成 `/manager/wiki` 且带 `sec`，且 `#sec-<id>` 在 DOM 里；
-7. 调 `/wiki/space/list` 确认接口正常，落三张截图（回答 / 抽屉 / 原文定位）。
+3. 先等正文 >30 字，隔 1 秒再读一次，字数必须变大（**这条才是流式证据**；只等最终 >40 字会把“一次性蹦出来”放过去）；
+4. 等 `.cite-item` ≥ 1，记录每条引用文本；
+5. 等 `.typing` 消失且 `.answer-body .md-body` 文本 > 40 字（模型流式结束）；
+6. 断言回答操作区有「查看链路」按钮；
+7. 点第一条来源卡片，等 `.source-drawer .drawer-body` 出现，断言摘录 ≥ 40 字；
+8. 点抽屉里的「在 Wiki 中打开原文」，断言 URL 变成 `/manager/wiki` 且带 `sec`，且 `#sec-<id>` 在 DOM 里；
+9. 打开 `/manager/wikiRun`，表格 ≥ 1 行，点第一行「链路」，抽屉时间线 ≥ 4 步，页面无横向溢出；
+10. 调 `/wiki/space/list` 确认接口正常，落四张截图（回答 / 抽屉 / 原文定位 / 链路）。
 
 ## Gotchas
 
@@ -41,3 +44,7 @@ node .claude/skills/verify/scripts/verify.mjs drive wiki-ask
 - 改完 `.py` 后 uvicorn 的 StatReload 在 Windows 上偶尔卡在 “Reloading...” 不重启，改完务必 `app.ps1 stop && app.ps1 start` 再验。
 - `WIKI_ANSWER` 模板必须存在且启用（`prompt_template` 表），否则接口回「没有找到编码为 WIKI_ANSWER 的 Prompt 模板」。
 - 小节向量表 `wiki_section_vector` 为空时走片段兜底也能答，但引用质量会明显下降；窗口内切完文档后要跑 `scripts/wiki_section_embed.py` 重建小节向量。
+- 新增模型必须同时写进 `models/__init__.py` 的 import 与 `__all__`，否则运行时才报 `default_connection for the model ... cannot be None`——`generate_schemas` 也不会给它建表。
+- 表结构没有迁移框架：`wiki_ask_run` / `wiki_ask_step` 的 DDL 在 `ai_rag_wiki.sql` 末尾，已有库跑 `scripts/wiki_ask_trace_schema.py` 补建；`Tortoise.generate_schemas(safe=True)` 对已存在的表仍会发 CREATE，不可靠。
+- `/wiki/runs` 的 `space_id` 用 str 接参再转 int：前端清空筛选会传 `space_id=`，按 int 声明会被 FastAPI 直接 422。
+- 产物：`.verify/evidence/wiki-ask-*/` 下四张截图；失败时先看 `event: error`，再看 `.verify/logs/backend.err.log` 的 traceback。

@@ -34,3 +34,6 @@ _ocr_pics.py
 _ocr_tree.py
 项目结构.png
 picture/
+
+# verification scratch
+.verify/

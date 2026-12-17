@@ -22,9 +22,9 @@ GRAPHRAG_ENABLED = _flag("ENABLE_GRAPHRAG")
 # 模块版本号，健康检查与前端「关于」共用，避免两处各写一份
 GRAPHRAG_VERSION = "2.0.0-p0"
 
-# 三个子系统的成熟度，P0 阶段都是 False，随分期推进逐个打开
+# 三个子系统的成熟度，随分期推进逐个打开
 GRAPHRAG_STAGES = {
-    "element": False,   # P1 多模态元素
+    "element": True,    # P1 多模态元素（已交付）
     "graph": False,     # P2 知识图谱
     "research": False,  # P3 研究 Harness
 }

@@ -58,6 +58,7 @@ const router = createRouter({
         { path: 'billing', meta: { name: '计费中心', requiresAdmin: true }, component: () => import('@/views/manager/Billing.vue'), },
         // v2：多模态元素（图片抽取 + 文字找图 / 以图搜图），后端开关关闭时页面只展示提示
         { path: 'graphElement', meta: { name: '多模态元素', requiresAdmin: true }, component: () => import('@/views/graph/Element.vue'), },
+        { path: 'implDoc', meta: { name: '代码实现说明', requiresAdmin: true }, component: () => import('@/views/impl/ImplDoc.vue'), },
         { path: 'person', meta: { name: '个人资料' }, component: () => import('@/views/manager/Person.vue'), },
         { path: 'password', meta: { name: '修改密码' }, component: () => import('@/views/manager/Password.vue'), },
         // 新路由

@@ -114,6 +114,13 @@
             </template>
             <el-menu-item index="/manager/graphElement">多模态元素</el-menu-item>
           </el-sub-menu>
+          <el-sub-menu v-if="data.user.role === 'ADMIN'" index="10">
+            <template #title>
+              <el-icon><Menu /></el-icon>
+              <span>工程 · 实现说明</span>
+            </template>
+            <el-menu-item index="/manager/implDoc">代码实现说明</el-menu-item>
+          </el-sub-menu>
           <el-sub-menu v-if="data.user.role === 'ADMIN'" index="2">
             <template #title>
               <el-icon><Menu /></el-icon>

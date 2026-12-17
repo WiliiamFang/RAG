@@ -317,6 +317,8 @@ Windows 上 `localhost` 可能解析到 `::1`，旧的 vite 进程和新进程�
 
 ## 文档与素材
 
+- 管理台 →「工程 · 实现说明」：Wiki 主线与多模态 P1 的代码走读页，按「文件 → 关键代码 → 为什么这么写」组织，随代码维护。
+
 - [SQL脚本说明文档.md](SQL脚本说明文档.md)：两个数据库的导入步骤、表清单、Key 配置与排错
 - [docs/vibe-replay/](docs/vibe-replay/)：从成品源码反推的“从零 Vibe Coding”复刻流程、证据与决策记录
 - [docs/decision-kb/](docs/decision-kb/)：知识库相关设计决策

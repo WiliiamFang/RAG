@@ -333,3 +333,21 @@ Windows 上 `localhost` 可能解析到 `::1`，旧的 vite 进程和新进程�
 - Wiki 问答只认小节，图片、表格图、时序图没有正文，因此问不出它们承载的信息；小节得分阈值 0.40 是实测值（相关问题 0.6+，无关问题 0.30~0.35），换 embedding 模型需要重测
 - Wiki 问答的链路记录是“问答时写”：`retrieve → select → context → prompt → generate → done` 六步，检索为空时没有 generate 步；运行记录只存本次快照，不回流到 Wiki 页面
 - 演示数据里的向量是用 1024 维模型生成的，换模型必须整库重新向量化
+
+## v2 多模态（feature/v2-graphrag）
+
+v1 不动，v2 以独立包 `fastapi-app/graphrag/` 增量落在同一仓库，用开关 `ENABLE_GRAPHRAG=true` 打开；关掉后所有 v1 行为与接口不变。
+
+```powershell
+$env:ENABLE_GRAPHRAG='true'      # 默认关闭
+cd ai_rag/fastapi-app
+.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 9090
+```
+
+建表：`.venv\Scripts\python.exe scripts\v2_schema.py`（MySQL 的 `element_image`；向量表 `element_vector` 在首次入库时自动创建在 PG）。
+
+管理台入口：「v2 · 多模态与图谱 → 多模态元素」：选知识库与 PDF → 抽取图片并向量化 → 文字找图 / 以图搜图。模型 Key 在「AI 模型配置」里录：类型选 `多模态嵌入模型`，协议自动切 DashScope原生，维度默认 1024；点「测试」返回「输出 N 维向量」即通。
+
+没有素材时先跑 `.venv\Scripts\python.exe scripts\seed_v2_demo.py`，会在知识库 206 生成一份带 3 张示意图的演示 PDF。
+
+完整边界、接口与操作步骤见 `docs/v2-boundaries.md`。

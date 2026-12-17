@@ -11,6 +11,7 @@ from tortoise.contrib.fastapi import RegisterTortoise, tortoise_exception_handle
 from api import api_router
 from common.exception_handler import setup_exceptions
 from common.result import Result
+from graphrag.config import GRAPHRAG_ENABLED
 from settings import TORTOISE_ORM
 
 
@@ -46,6 +47,14 @@ app.add_middleware(
 
 # 注册全部业务路由
 app.include_router(api_router)
+
+# v2 的 GraphRAG 路由：默认不挂载，ENABLE_GRAPHRAG=true 时才生效。
+# 关闭状态下 /graph/* 全部 404，v1 的路由表、启动耗时、异常处理都不变
+if GRAPHRAG_ENABLED:
+    from graphrag.api import graphrag_router
+
+    app.include_router(graphrag_router)
+
 # 注册统一异常处理器
 setup_exceptions(app)
 

@@ -37,3 +37,7 @@ picture/
 
 # verification scratch
 .verify/
+
+# v2 运行期产物（种子脚本可重建）
+ai_rag/fastapi-app/files/graphrag/
+ai_rag/fastapi-app/files/v2-demo.pdf

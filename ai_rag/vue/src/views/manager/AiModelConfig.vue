@@ -8,6 +8,7 @@
         <el-option label="对话模型" value="对话模型"></el-option>
         <el-option label="向量模型" value="向量模型"></el-option>
         <el-option label="重排模型" value="重排模型"></el-option>
+        <el-option label="多模态嵌入模型" value="多模态嵌入模型"></el-option>
       </el-select>
       <!-- 直接调 load，带上当前两个搜索条件重新查询 -->
       <el-button type="info" plain @click="load">查询</el-button>
@@ -84,6 +85,7 @@
             <el-option label="对话模型" value="对话模型"></el-option>
             <el-option label="向量模型" value="向量模型"></el-option>
             <el-option label="重排模型" value="重排模型"></el-option>
+            <el-option label="多模态嵌入模型" value="多模态嵌入模型"></el-option>
           </el-select>
         </el-form-item>
         <!-- 对话和向量走 OpenAI 兼容，重排只有 DashScope 原生，切类型时自动带出 -->
@@ -109,7 +111,11 @@
           <el-input v-model="data.form.model_name" placeholder="例如：qwen-plus、text-embedding-v4、gte-rerank-v2"></el-input>
         </el-form-item>
         <!-- 只有向量模型需要维度，必须和 PGVector 建表时的 vector(N) 一致 -->
-        <el-form-item v-if="data.form.model_type === '向量模型'" label="向量维度" prop="dimension">
+        <el-form-item
+          v-if="data.form.model_type === '向量模型' || data.form.model_type === '多模态嵌入模型'"
+          label="向量维度"
+          prop="dimension"
+        >
           <el-input-number v-model="data.form.dimension" :min="64" :max="4096" :step="64" style="width: 100%"></el-input-number>
         </el-form-item>
         <!-- 设为启用后，同类型其他配置会被后端自动停用 -->
@@ -217,9 +223,13 @@ const handleEdit = (row) => {
 const onModelTypeChange = (type) => {
   // 百炼只有重排接口不在 OpenAI 兼容模式下，切换类型时把协议和地址一起带出来，
   // 省掉管理员自己去查文档
-  if (type === '重排模型') {
+  if (type === '重排模型' || type === '多模态嵌入模型') {
+    // 多模态嵌入在百炼上也只有 DashScope 原生协议，地址同样是 /api/v1
     data.form.protocol = 'DashScope原生'
     data.form.base_url = 'https://dashscope.aliyuncs.com/api/v1'
+    if (type === '多模态嵌入模型' && !data.form.dimension) {
+      data.form.dimension = 1024
+    }
   } else {
     data.form.protocol = 'OpenAI兼容'
     data.form.base_url = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
@@ -289,6 +299,9 @@ const modelTypeColor = (type) => {
   }
   if (type === '向量模型') {
     return 'primary'
+  }
+  if (type === '多模态嵌入模型') {
+    return 'info'
   }
   return 'warning'
 }

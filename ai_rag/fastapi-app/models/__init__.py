@@ -33,6 +33,7 @@ from models.knowledge import (
     KnowledgeDocument,
     RetrievalStrategy,
 )
+from models.graphrag import ElementImage
 from models.process import (
     AgentRun,
     AgentStep,
@@ -86,4 +87,5 @@ __all__ = [
     "WikiBuildTask",
     "WikiAskRun",
     "WikiAskStep",
+    "ElementImage",
 ]

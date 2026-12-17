@@ -10,6 +10,8 @@
     重排模型  百炼没有 OpenAI 兼容的重排接口，走 DashScope 原生接口，用 httpx 直接调
 """
 
+import base64
+
 import httpx
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
@@ -21,9 +23,13 @@ from ai import usage
 CHAT = "对话模型"
 EMBEDDING = "向量模型"
 RERANK = "重排模型"
+# v2：图片/文本同空间的嵌入模型，用于「文字找图」「以图搜图」
+MULTIMODAL = "多模态嵌入模型"
 
 # DashScope 原生的文本重排接口路径，拼在配置的 base_url 后面
 RERANK_PATH = "/services/rerank/text-rerank/text-rerank"
+# DashScope 原生的多模态嵌入接口路径（不是 OpenAI 兼容协议）
+MULTIMODAL_PATH = "/services/embeddings/multimodal-embedding/multimodal-embedding"
 
 
 async def load_enabled(model_type: str) -> AiModelConfig:
@@ -137,6 +143,111 @@ def translate_exception(exc: Exception) -> str:
     return f"调用失败：{message[:200]}"
 
 
+class MultimodalEmbedder:
+    """多模态嵌入模型适配器（v2）。
+
+    文本与图片映射到同一个向量空间，所以「文字找图」和「以图搜图」用的是
+    同一个模型、同一张表。两种协议：
+
+    DashScope原生   base_url 形如 https://dashscope.aliyuncs.com/api/v1，
+                    路径拼 MULTIMODAL_PATH，contents 里放 {"text"} / {"image": data_url}
+    OpenAI兼容      base_url 形如 https://host/v1，POST /embeddings，
+                    input 里放 {"type":"text"} / {"type":"image_url"}
+
+    图片统一转成 base64 data URL 内联发送，避免依赖公网可访问的图片地址。
+    """
+
+    def __init__(self, config: AiModelConfig):
+        self.config = config
+        self.dimension = config.dimension or 0
+        base_url = config.base_url or ""
+        self.native = (config.protocol or "").strip() == "DashScope原生" or "dashscope" in base_url
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return await self._call([{"text": text} for text in texts])
+
+    async def embed_images(self, images: list[bytes], mime: str = "image/png") -> list[list[float]]:
+        if not images:
+            return []
+        return await self._call([{"image": self._data_url(item, mime)} for item in images])
+
+    @staticmethod
+    def _data_url(data: bytes, mime: str) -> str:
+        return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+    async def _call(self, contents: list[dict]) -> list[list[float]]:
+        try:
+            vectors = await self._call_native(contents) if self.native else await self._call_openai(contents)
+        except CustomException:
+            raise
+        except Exception as exc:
+            raise CustomException(translate_exception(exc))
+        if self.dimension:
+            for vector in vectors:
+                if len(vector) != self.dimension:
+                    raise CustomException(
+                        f"多模态模型实际输出 {len(vector)} 维，配置里写的是 {self.dimension} 维，请改成一致"
+                    )
+        return vectors
+
+    async def _call_native(self, contents: list[dict]) -> list[list[float]]:
+        url = (self.config.base_url or "").rstrip("/") + MULTIMODAL_PATH
+        payload: dict = {"model": self.config.model_name, "input": {"contents": contents}}
+        if self.dimension:
+            payload["parameters"] = {"dimension": self.dimension}
+        async with httpx.AsyncClient(timeout=90) as client:
+            response = await client.post(
+                url, json=payload, headers={"Authorization": f"Bearer {self.config.api_key}"}
+            )
+        data = response.json()
+        if response.status_code != 200:
+            raise CustomException(f"多模态嵌入调用失败（{response.status_code}）：{_error_message(data)}")
+        items = (data.get("output") or {}).get("embeddings") or []
+        if not items:
+            raise CustomException("多模态嵌入接口没有返回向量，请检查模型名称")
+        items = sorted(items, key=lambda item: item.get("index", 0))
+        return [list(map(float, item.get("embedding") or [])) for item in items]
+
+    async def _call_openai(self, contents: list[dict]) -> list[list[float]]:
+        url = (self.config.base_url or "").rstrip("/") + "/embeddings"
+        payload: dict = {"model": self.config.model_name, "input": [self._openai_item(item) for item in contents]}
+        if self.dimension:
+            payload["dimensions"] = self.dimension
+        async with httpx.AsyncClient(timeout=90) as client:
+            response = await client.post(
+                url, json=payload, headers={"Authorization": f"Bearer {self.config.api_key}"}
+            )
+        data = response.json()
+        if response.status_code != 200:
+            raise CustomException(f"多模态嵌入调用失败（{response.status_code}）：{_error_message(data)}")
+        items = data.get("data") or []
+        if not items:
+            raise CustomException("多模态嵌入接口没有返回向量，请检查模型名称")
+        items = sorted(items, key=lambda item: item.get("index", 0))
+        return [list(map(float, item.get("embedding") or [])) for item in items]
+
+    @staticmethod
+    def _openai_item(item: dict) -> dict:
+        if "text" in item:
+            return {"type": "text", "text": item["text"]}
+        return {"type": "image_url", "image_url": {"url": item["image"]}}
+
+
+def _error_message(data: dict) -> str:
+    """从错误报文里取人话，取不到就截断整段返回。"""
+    error = data.get("error")
+    if isinstance(error, dict) and error.get("message"):
+        return str(error["message"])[:200]
+    return str(data.get("message") or data)[:200]
+
+
+def build_multimodal_embedder(config: AiModelConfig) -> MultimodalEmbedder:
+    """构造多模态嵌入器。配置驱动，换模型只改管理台，不改代码。"""
+    return MultimodalEmbedder(config)
+
+
 async def test_connection(config: AiModelConfig) -> str:
     """连通性测试。
 
@@ -168,6 +279,10 @@ async def test_connection(config: AiModelConfig) -> str:
             if not results:
                 raise CustomException("重排接口没有返回结果，请检查模型名称")
             return "重排模型连通正常"
+        if config.model_type == MULTIMODAL:
+            embedder = build_multimodal_embedder(config)
+            vector = (await embedder.embed_texts(["连通性测试"]))[0]
+            return f"多模态嵌入模型连通正常，输出 {len(vector)} 维向量"
         raise CustomException("未知的模型类型")
     except CustomException:
         raise

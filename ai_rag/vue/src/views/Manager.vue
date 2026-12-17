@@ -106,6 +106,14 @@
             </template>
             <el-menu-item index="/manager/billing">成本总览</el-menu-item>
           </el-sub-menu>
+          <!-- v2 独立入口：多模态元素，后续知识图谱/研究 Harness 也挂这里 -->
+          <el-sub-menu v-if="data.user.role === 'ADMIN'" index="9">
+            <template #title>
+              <el-icon><Menu /></el-icon>
+              <span>v2 · 多模态与图谱</span>
+            </template>
+            <el-menu-item index="/manager/graphElement">多模态元素</el-menu-item>
+          </el-sub-menu>
           <el-sub-menu v-if="data.user.role === 'ADMIN'" index="2">
             <template #title>
               <el-icon><Menu /></el-icon>
